@@ -11,6 +11,7 @@ using RSTGameTranslation.Learning.Core.Dictionary;
 using RSTGameTranslation.Learning.Core.Logging;
 using RSTGameTranslation.Learning.Core.Models;
 using RSTGameTranslation.Learning.Core.Security;
+using RSTGameTranslation.Learning.Core.SRS;
 using RSTGameTranslation.Learning.Core.Storage;
 using RSTGameTranslation.Learning.Core.Tokenization;
 using RSTGameTranslation.Learning.Core.Vocab;
@@ -50,6 +51,7 @@ public sealed class LearningBridge : IDisposable
     public OfflineDictionaryService Dictionary { get; }
     public DictionaryImporter DictionaryImporter { get; }
     public VocabRepository Vocab { get; }
+    public FlashcardRepository Flashcards { get; }
     public string CurrentSessionId { get; } = DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss-") + Guid.NewGuid().ToString("N")[..6];
 
     /// <summary>
@@ -74,6 +76,7 @@ public sealed class LearningBridge : IDisposable
         Dictionary = new OfflineDictionaryService(Paths.DictionariesDirectory);
         DictionaryImporter = new DictionaryImporter(Paths.DictionariesDirectory, Logger);
         Vocab = new VocabRepository(Database);
+        Flashcards = new FlashcardRepository(Database, Vocab);
 
         _engineStatus = new EngineStatusInfo(
             OcrEngine: "OneOCR",

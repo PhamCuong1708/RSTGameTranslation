@@ -136,6 +136,23 @@ public sealed class VocabRepository
             enc.ExecuteNonQuery();
         }
 
+        // Automatically ensure one primary flashcard exists for Learning words (UNIQUE(vocab_id))
+        if (request.Status == VocabStatus.Learning)
+        {
+            using var cardIns = conn.CreateCommand();
+            cardIns.Transaction = tx;
+            cardIns.CommandText = """
+                INSERT OR IGNORE INTO cards (
+                    vocab_id, state, due_utc, stability, difficulty,
+                    elapsed_days, scheduled_days, reps, lapses, last_review_utc
+                )
+                VALUES ($vid, 0, $now, 0, 0, 0, 0, 0, 0, NULL);
+                """;
+            cardIns.Parameters.AddWithValue("$vid", vocabId);
+            cardIns.Parameters.AddWithValue("$now", now);
+            cardIns.ExecuteNonQuery();
+        }
+
         tx.Commit();
         return GetById(vocabId)!;
     }
@@ -202,6 +219,23 @@ public sealed class VocabRepository
                 ins.Parameters.AddWithValue("$now", now);
                 vocabId = (long)ins.ExecuteScalar()!;
             }
+        }
+
+        // Automatically ensure one primary flashcard exists for Learning words (UNIQUE(vocab_id))
+        if (status == VocabStatus.Learning)
+        {
+            using var cardIns = conn.CreateCommand();
+            cardIns.Transaction = tx;
+            cardIns.CommandText = """
+                INSERT OR IGNORE INTO cards (
+                    vocab_id, state, due_utc, stability, difficulty,
+                    elapsed_days, scheduled_days, reps, lapses, last_review_utc
+                )
+                VALUES ($vid, 0, $now, 0, 0, 0, 0, 0, 0, NULL);
+                """;
+            cardIns.Parameters.AddWithValue("$vid", vocabId);
+            cardIns.Parameters.AddWithValue("$now", now);
+            cardIns.ExecuteNonQuery();
         }
 
         tx.Commit();
@@ -294,6 +328,96 @@ public sealed class VocabRepository
         }
 
         return Convert.ToInt32(cmd.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
+    public IReadOnlyList<VocabItemRecord> SearchVocab(
+        string? searchQuery = null,
+        string? languageCode = null,
+        VocabStatus? status = null,
+        string? rstProfileName = null,
+        int limit = 500)
+    {
+        var ids = new List<long>();
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+
+        var where = new List<string>();
+        if (!string.IsNullOrWhiteSpace(searchQuery))
+        {
+            where.Add("(lemma LIKE $q OR surface LIKE $q OR reading LIKE $q OR meaning_short LIKE $q OR context_meaning LIKE $q OR notes LIKE $q)");
+            cmd.Parameters.AddWithValue("$q", "%" + searchQuery.Trim() + "%");
+        }
+        if (!string.IsNullOrWhiteSpace(languageCode))
+        {
+            where.Add("language_code = $lang");
+            cmd.Parameters.AddWithValue("$lang", TokenizerRegistry.NormalizeLanguageCode(languageCode));
+        }
+        if (status.HasValue)
+        {
+            where.Add("status = $status");
+            cmd.Parameters.AddWithValue("$status", (int)status.Value);
+        }
+        if (!string.IsNullOrWhiteSpace(rstProfileName))
+        {
+            where.Add("rst_profile_name = $prof");
+            cmd.Parameters.AddWithValue("$prof", rstProfileName.Trim());
+        }
+
+        string whereSql = where.Count > 0 ? "WHERE " + string.Join(" AND ", where) : string.Empty;
+        cmd.CommandText = $"SELECT id FROM vocab_items {whereSql} ORDER BY updated_at_utc DESC, id DESC LIMIT $limit;";
+        cmd.Parameters.AddWithValue("$limit", Math.Max(1, limit));
+
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+                ids.Add(r.GetInt64(0));
+        }
+
+        return ids.Select(id => GetById(id)!).Where(v => v != null).ToList();
+    }
+
+    public IReadOnlyList<string> GetDistinctProfileNames()
+    {
+        var names = new List<string>();
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT DISTINCT rst_profile_name FROM vocab_items WHERE rst_profile_name <> '' ORDER BY rst_profile_name ASC;";
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+            names.Add(r.GetString(0));
+        return names;
+    }
+
+    public VocabItemRecord? UpdateVocabDetails(long vocabId, string meaningShort, string contextMeaning, string notes, VocabStatus status)
+    {
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE vocab_items
+            SET meaning_short = $meaning,
+                context_meaning = $ctx,
+                notes = $notes,
+                status = $status,
+                updated_at_utc = $now
+            WHERE id = $id;
+            """;
+        cmd.Parameters.AddWithValue("$meaning", meaningShort?.Trim() ?? string.Empty);
+        cmd.Parameters.AddWithValue("$ctx", contextMeaning?.Trim() ?? string.Empty);
+        cmd.Parameters.AddWithValue("$notes", notes?.Trim() ?? string.Empty);
+        cmd.Parameters.AddWithValue("$status", (int)status);
+        cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+        cmd.Parameters.AddWithValue("$id", vocabId);
+        cmd.ExecuteNonQuery();
+        return GetById(vocabId);
+    }
+
+    public bool DeleteVocab(long vocabId)
+    {
+        using var conn = _db.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM vocab_items WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", vocabId);
+        return cmd.ExecuteNonQuery() > 0;
     }
 
     public VocabItemRecord? GetById(long id)

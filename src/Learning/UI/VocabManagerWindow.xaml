@@ -1,0 +1,117 @@
+<Window x:Class="RSTGameTranslation.Learning.UI.VocabManagerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Danh sách Từ vựng — RST Learning (Ctrl+Alt+V)"
+        Width="1040"
+        Height="680"
+        MinWidth="860"
+        MinHeight="540"
+        WindowStartupLocation="CenterScreen"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        Background="{DynamicResource BgBrush}"
+        Foreground="{DynamicResource TextBrush}">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Search & Filter Bar -->
+        <WrapPanel Grid.Row="0" Margin="0,0,0,10" VerticalAlignment="Center">
+            <TextBox x:Name="SearchBox" Width="220" Height="28" Padding="6,4" Margin="0,0,8,4"
+                     ToolTip="Tìm theo từ gốc, nghĩa, ghi chú..." TextChanged="FilterChanged"/>
+
+            <TextBlock Text="Ngôn ngữ:" VerticalAlignment="Center" Margin="0,0,4,4"/>
+            <ComboBox x:Name="LanguageFilterCombo" Width="90" Height="28" Margin="0,0,8,4" SelectionChanged="FilterChanged">
+                <ComboBoxItem Content="Tất cả" Tag="" IsSelected="True"/>
+                <ComboBoxItem Content="Tiếng Nhật" Tag="ja"/>
+                <ComboBoxItem Content="Tiếng Anh" Tag="en"/>
+            </ComboBox>
+
+            <TextBlock Text="Trạng thái:" VerticalAlignment="Center" Margin="0,0,4,4"/>
+            <ComboBox x:Name="StatusFilterCombo" Width="115" Height="28" Margin="0,0,8,4" SelectionChanged="FilterChanged">
+                <ComboBoxItem Content="Tất cả" Tag="" IsSelected="True"/>
+                <ComboBoxItem Content="Chưa biết" Tag="0"/>
+                <ComboBoxItem Content="Đang học" Tag="1"/>
+                <ComboBoxItem Content="Đã biết" Tag="2"/>
+                <ComboBoxItem Content="Bỏ qua" Tag="3"/>
+            </ComboBox>
+
+            <TextBlock Text="Truyện/Game:" VerticalAlignment="Center" Margin="0,0,4,4"/>
+            <ComboBox x:Name="ProfileFilterCombo" Width="140" Height="28" Margin="0,0,8,4" SelectionChanged="FilterChanged"/>
+
+            <Button Content="Xuất CSV..." Padding="10,4" Margin="0,0,6,4" Click="ExportCsvButton_Click"/>
+            <Button Content="Xuất Anki (.tsv)..." Padding="10,4" Margin="0,0,6,4" Click="ExportAnkiButton_Click"/>
+            <Button Content="Làm mới" Padding="10,4" Margin="0,0,0,4" Click="RefreshButton_Click"/>
+        </WrapPanel>
+
+        <!-- Main Split: Vocab Table (Left) | Editor & Contexts (Right) -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="3*"/>
+                <ColumnDefinition Width="2*"/>
+            </Grid.ColumnDefinitions>
+
+            <DataGrid x:Name="VocabDataGrid"
+                      Grid.Column="0"
+                      AutoGenerateColumns="False"
+                      IsReadOnly="True"
+                      SelectionMode="Single"
+                      SelectionChanged="VocabDataGrid_SelectionChanged"
+                      Margin="0,0,10,0">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="NN" Binding="{Binding LanguageCode}" Width="42"/>
+                    <DataGridTextColumn Header="Từ (Lemma)" Binding="{Binding Lemma}" Width="120"/>
+                    <DataGridTextColumn Header="Cách đọc" Binding="{Binding Reading}" Width="110"/>
+                    <DataGridTextColumn Header="Nghĩa" Binding="{Binding MeaningShort}" Width="*"/>
+                    <DataGridTextColumn Header="Trạng thái" Binding="{Binding StatusText}" Width="88"/>
+                    <DataGridTextColumn Header="Gặp" Binding="{Binding EncounterCount}" Width="45"/>
+                    <DataGridTextColumn Header="Truyện/Game" Binding="{Binding RstProfileName}" Width="110"/>
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <Border Grid.Column="1" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="12">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="DetailPanel" IsEnabled="False">
+                        <TextBlock x:Name="DetailWordHeader" Text="Chọn một từ để xem hoặc chỉnh sửa" FontSize="16" FontWeight="Bold" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="DetailWordMeta" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,10" TextWrapping="Wrap"/>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <Button x:Name="SpeakWordButton" Content="Phát âm từ (TTS)" Padding="10,4" Margin="0,0,6,0" Click="SpeakWordButton_Click"/>
+                            <Button x:Name="SpeakSentenceButton" Content="Phát âm câu" Padding="10,4" Margin="0,0,6,0" Click="SpeakSentenceButton_Click"/>
+                            <Button Content="Xoá từ" Padding="10,4" Click="DeleteWordButton_Click"/>
+                        </StackPanel>
+
+                        <TextBlock Text="Trạng thái:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                        <ComboBox x:Name="EditStatusCombo" Height="28" Margin="0,0,0,8">
+                            <ComboBoxItem Content="Chưa biết" Tag="0"/>
+                            <ComboBoxItem Content="Đang học" Tag="1"/>
+                            <ComboBoxItem Content="Đã biết" Tag="2"/>
+                            <ComboBoxItem Content="Bỏ qua" Tag="3"/>
+                        </ComboBox>
+
+                        <TextBlock Text="Nghĩa chính:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                        <TextBox x:Name="EditMeaningBox" Height="56" AcceptsReturn="True" TextWrapping="Wrap" Padding="6,4" Margin="0,0,0,8"/>
+
+                        <TextBlock Text="Nghĩa theo ngữ cảnh:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                        <TextBox x:Name="EditContextMeaningBox" Height="44" AcceptsReturn="True" TextWrapping="Wrap" Padding="6,4" Margin="0,0,0,8"/>
+
+                        <TextBlock Text="Ghi chú cá nhân:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,3"/>
+                        <TextBox x:Name="EditNotesBox" Height="56" AcceptsReturn="True" TextWrapping="Wrap" Padding="6,4" Margin="0,0,0,10"/>
+
+                        <Button Content="Lưu thay đổi" HorizontalAlignment="Left" Padding="14,5" Margin="0,0,0,12" Click="SaveEditButton_Click"/>
+
+                        <TextBlock Text="Các ngữ cảnh đã gặp:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <Border Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="8">
+                            <TextBlock x:Name="EncountersListText" TextWrapping="Wrap" FontSize="12"/>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- Footer -->
+        <TextBlock x:Name="FooterStatusText" Grid.Row="2" Margin="0,8,0,0" FontSize="12" Foreground="{DynamicResource MutedBrush}" Text="Sẵn sàng."/>
+    </Grid>
+</Window>

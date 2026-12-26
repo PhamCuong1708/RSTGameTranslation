@@ -453,6 +453,8 @@ namespace RSTGameTranslation
             KeyboardShortcuts.ShowAreaRequested += (s, e) => ShowAreaButton_Click(showAreaButton, new RoutedEventArgs());
             KeyboardShortcuts.SelectAreaRequested += (s, index) => SwitchToTranslationArea(index);
             KeyboardShortcuts.LearningModeToggleRequested += (s, e) => ToggleLearningOverlay();
+            KeyboardShortcuts.VocabManagerRequested += (s, e) => OpenVocabManagerWindow();
+            KeyboardShortcuts.FlashcardReviewRequested += (s, e) => OpenFlashcardReviewWindow();
 
             // Audio service hotkey
             KeyboardShortcuts.AudioServiceToggleRequested += async (s, e) =>
@@ -4461,7 +4463,44 @@ namespace RSTGameTranslation
 
         private Learning.UI.StoryProfileWindow? _storyProfileWindow;
         private Learning.UI.LearningOverlayWindow? _learningOverlayWindow;
+        private Learning.UI.VocabManagerWindow? _vocabManagerWindow;
+        private Learning.UI.FlashcardReviewWindow? _flashcardReviewWindow;
         private bool _autoOcrWasEnabledBeforeLearning;
+
+        private void TrayVocabManager_Click(object sender, RoutedEventArgs e) => OpenVocabManagerWindow();
+        private void TrayFlashcardReview_Click(object sender, RoutedEventArgs e) => OpenFlashcardReviewWindow();
+
+        private void OpenVocabManagerWindow()
+        {
+            if (_vocabManagerWindow == null || !_vocabManagerWindow.IsLoaded)
+            {
+                _vocabManagerWindow = new Learning.UI.VocabManagerWindow();
+                _vocabManagerWindow.Closed += (_, _) => _vocabManagerWindow = null;
+                _vocabManagerWindow.Show();
+            }
+            else
+            {
+                if (_vocabManagerWindow.WindowState == WindowState.Minimized)
+                    _vocabManagerWindow.WindowState = WindowState.Normal;
+                _vocabManagerWindow.Activate();
+            }
+        }
+
+        private void OpenFlashcardReviewWindow()
+        {
+            if (_flashcardReviewWindow == null || !_flashcardReviewWindow.IsLoaded)
+            {
+                _flashcardReviewWindow = new Learning.UI.FlashcardReviewWindow();
+                _flashcardReviewWindow.Closed += (_, _) => _flashcardReviewWindow = null;
+                _flashcardReviewWindow.Show();
+            }
+            else
+            {
+                if (_flashcardReviewWindow.WindowState == WindowState.Minimized)
+                    _flashcardReviewWindow.WindowState = WindowState.Normal;
+                _flashcardReviewWindow.Activate();
+            }
+        }
 
         private void TrayLearningMode_Click(object sender, RoutedEventArgs e)
         {

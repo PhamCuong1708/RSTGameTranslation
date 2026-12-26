@@ -67,6 +67,8 @@ namespace RSTGameTranslation
         public const string HOTKEY_RETRY_TRANSLATION = "hotkey_retry_translation";
         public const string HOTKEY_TOGGLE_EXCLUDE_REGIONS = "hotkey_toggle_exclude_regions";
         public const string HOTKEY_LEARNING_MODE = "hotkey_learning_mode";
+        public const string HOTKEY_VOCAB_MANAGER = "hotkey_vocab_manager";
+        public const string HOTKEY_FLASHCARD_REVIEW = "hotkey_flashcard_review";
 
         // Config keys
         public const string GEMINI_API_KEY = "gemini_api_key";
@@ -558,6 +560,8 @@ namespace RSTGameTranslation
             _configValues[HOTKEY_RETRY_TRANSLATION] = "ALT+T";
             _configValues[HOTKEY_TOGGLE_EXCLUDE_REGIONS] = "ALT+X";
             _configValues[HOTKEY_LEARNING_MODE] = "CTRL+ALT+H";
+            _configValues[HOTKEY_VOCAB_MANAGER] = "CTRL+ALT+V";
+            _configValues[HOTKEY_FLASHCARD_REVIEW] = "CTRL+ALT+R";
             _configValues[SHOW_ICON_SIGNAL] = "true";
             _configValues[AUTO_OCR] = "true";
             _configValues[EXCLUDE_CHARACTER_NAME] = "false";
@@ -1202,6 +1206,8 @@ namespace RSTGameTranslation
             ["Select Exclude Region"] = (HOTKEY_TOGGLE_EXCLUDE_REGIONS, "ALT+X"),
             ["Toggle Exclude Regions"] = (HOTKEY_TOGGLE_EXCLUDE_REGIONS, "ALT+X"),
             ["Learning Mode"] = (HOTKEY_LEARNING_MODE, "CTRL+ALT+H"),
+            ["Vocab Manager"] = (HOTKEY_VOCAB_MANAGER, "CTRL+ALT+V"),
+            ["Flashcard Review"] = (HOTKEY_FLASHCARD_REVIEW, "CTRL+ALT+R"),
         };
 
         // Set Hotkey (an empty string means the function has no hotkey)

@@ -12,7 +12,7 @@ namespace RSTGameTranslation.Learning.Core.Storage;
 /// </summary>
 public sealed class LearningDbContext
 {
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
     private readonly string _connectionString;
 
     public string DatabasePath { get; }
@@ -209,6 +209,11 @@ public sealed class LearningDbContext
                 reviewed_at_utc TEXT NOT NULL,
                 elapsed_days INTEGER NOT NULL,
                 scheduled_days INTEGER NOT NULL,
+                state_before INTEGER NOT NULL DEFAULT 0,
+                stability_before REAL NOT NULL DEFAULT 0,
+                difficulty_before REAL NOT NULL DEFAULT 0,
+                stability_after REAL NOT NULL DEFAULT 0,
+                difficulty_after REAL NOT NULL DEFAULT 0,
                 FOREIGN KEY (card_id) REFERENCES cards(id) ON DELETE CASCADE
             );
 
@@ -235,6 +240,11 @@ public sealed class LearningDbContext
         EnsureColumnExists(conn, tx, "vocab_items", "ai_provider", "TEXT NOT NULL DEFAULT ''");
         EnsureColumnExists(conn, tx, "vocab_items", "rst_profile_name", "TEXT NOT NULL DEFAULT ''");
         EnsureColumnExists(conn, tx, "vocab_items", "updated_at_utc", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumnExists(conn, tx, "review_logs", "state_before", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumnExists(conn, tx, "review_logs", "stability_before", "REAL NOT NULL DEFAULT 0");
+        EnsureColumnExists(conn, tx, "review_logs", "difficulty_before", "REAL NOT NULL DEFAULT 0");
+        EnsureColumnExists(conn, tx, "review_logs", "stability_after", "REAL NOT NULL DEFAULT 0");
+        EnsureColumnExists(conn, tx, "review_logs", "difficulty_after", "REAL NOT NULL DEFAULT 0");
 
         using var mark = conn.CreateCommand();
         mark.Transaction = tx;
