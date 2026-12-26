@@ -1,17 +1,18 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Microsoft.Data.Sqlite;
 
 namespace RSTGameTranslation.Learning.Core.Storage;
 
 /// <summary>
-/// Manages local SQLite connections and idempotent schema initialization for
-/// vocabulary items, FSRS-5 flashcards, story pronoun/glossary profiles, and
-/// daily AI usage tracking.
+/// Manages local SQLite connections and idempotent schema initialization/migrations
+/// for vocabulary items, FSRS-5 flashcards, story pronoun/glossary profiles,
+/// versioned dialogue translations, and daily AI usage tracking.
 /// </summary>
 public sealed class LearningDbContext
 {
-    public const int CurrentSchemaVersion = 1;
+    public const int CurrentSchemaVersion = 2;
     private readonly string _connectionString;
 
     public string DatabasePath { get; }
@@ -66,6 +67,8 @@ public sealed class LearningDbContext
                 target_language TEXT NOT NULL DEFAULT 'vi',
                 synopsis TEXT NOT NULL DEFAULT '',
                 default_tone TEXT NOT NULL DEFAULT '',
+                genre_preset TEXT NOT NULL DEFAULT '',
+                honorific_rules TEXT NOT NULL DEFAULT '',
                 version INTEGER NOT NULL DEFAULT 1,
                 updated_at_utc TEXT NOT NULL
             );
@@ -73,9 +76,11 @@ public sealed class LearningDbContext
             CREATE TABLE IF NOT EXISTS characters (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 profile_id INTEGER NOT NULL,
+                original_name TEXT NOT NULL DEFAULT '',
                 canonical_name TEXT NOT NULL,
                 aliases_json TEXT NOT NULL DEFAULT '[]',
                 gender TEXT NOT NULL DEFAULT '',
+                age_group TEXT NOT NULL DEFAULT '',
                 default_self_pronoun TEXT NOT NULL DEFAULT '',
                 speech_style TEXT NOT NULL DEFAULT '',
                 notes TEXT NOT NULL DEFAULT '',
@@ -107,6 +112,39 @@ public sealed class LearningDbContext
                 UNIQUE (profile_id, source_term),
                 FOREIGN KEY (profile_id) REFERENCES story_profiles(id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS dialogue_blocks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                profile_id INTEGER NOT NULL,
+                block_key TEXT NOT NULL,
+                source_text TEXT NOT NULL,
+                speaker_character_id INTEGER NULL,
+                listener_character_id INTEGER NULL,
+                created_at_utc TEXT NOT NULL,
+                updated_at_utc TEXT NOT NULL,
+                UNIQUE (session_id, block_key),
+                FOREIGN KEY (profile_id) REFERENCES story_profiles(id) ON DELETE CASCADE,
+                FOREIGN KEY (speaker_character_id) REFERENCES characters(id) ON DELETE SET NULL,
+                FOREIGN KEY (listener_character_id) REFERENCES characters(id) ON DELETE SET NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_dialogue_blocks_session ON dialogue_blocks(session_id, id);
+
+            CREATE TABLE IF NOT EXISTS translation_versions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                dialogue_block_id INTEGER NOT NULL,
+                version_number INTEGER NOT NULL,
+                translated_text TEXT NOT NULL,
+                profile_version INTEGER NOT NULL,
+                translation_service TEXT NOT NULL DEFAULT '',
+                translation_model TEXT NOT NULL DEFAULT '',
+                created_at_utc TEXT NOT NULL,
+                UNIQUE (dialogue_block_id, version_number),
+                FOREIGN KEY (dialogue_block_id) REFERENCES dialogue_blocks(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_translation_versions_block ON translation_versions(dialogue_block_id, version_number);
 
             CREATE TABLE IF NOT EXISTS vocab_items (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -165,6 +203,12 @@ public sealed class LearningDbContext
             """;
         cmd.ExecuteNonQuery();
 
+        // Safe additive column migrations for v1 databases upgraded to v2
+        EnsureColumnExists(conn, tx, "story_profiles", "genre_preset", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumnExists(conn, tx, "story_profiles", "honorific_rules", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumnExists(conn, tx, "characters", "original_name", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumnExists(conn, tx, "characters", "age_group", "TEXT NOT NULL DEFAULT ''");
+
         using var mark = conn.CreateCommand();
         mark.Transaction = tx;
         mark.CommandText = """
@@ -176,5 +220,33 @@ public sealed class LearningDbContext
         mark.ExecuteNonQuery();
 
         tx.Commit();
+    }
+
+    private static void EnsureColumnExists(
+        SqliteConnection conn,
+        SqliteTransaction tx,
+        string tableName,
+        string columnName,
+        string columnDefinition)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var pragma = conn.CreateCommand())
+        {
+            pragma.Transaction = tx;
+            pragma.CommandText = $"PRAGMA table_info({tableName});";
+            using var reader = pragma.ExecuteReader();
+            while (reader.Read())
+            {
+                existing.Add(reader.GetString(1));
+            }
+        }
+
+        if (!existing.Contains(columnName))
+        {
+            using var alter = conn.CreateCommand();
+            alter.Transaction = tx;
+            alter.CommandText = $"ALTER TABLE {tableName} ADD COLUMN {columnName} {columnDefinition};";
+            alter.ExecuteNonQuery();
+        }
     }
 }

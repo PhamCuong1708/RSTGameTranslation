@@ -2538,8 +2538,29 @@ namespace RSTGameTranslation
         }
 
         // Settings that change a translation: a cached one is only reused under the same settings
-        private string BuildTranslationCacheContext(string service, string model, string prompt, string gameInfo) =>
-            string.Join("\u001F", service, model, GetSourceLanguage(), GetTargetLanguage(), prompt, gameInfo);
+        // Includes StoryProfile ID and Version so editing pronouns/names immediately invalidates stale cache entries.
+        private string BuildTranslationCacheContext(string service, string model, string prompt, string gameInfo)
+        {
+            long profileId = 0;
+            int profileVersion = 0;
+            try
+            {
+                var bundle = Learning.Bridge.LearningBridge.Instance.GetActiveStoryBundle();
+                profileId = bundle.Profile.Id;
+                profileVersion = bundle.Profile.Version;
+            }
+            catch { }
+
+            return Learning.Core.Context.TranslationCacheKeyBuilder.BuildCacheContextKey(
+                service,
+                model,
+                GetSourceLanguage(),
+                GetTargetLanguage(),
+                prompt,
+                gameInfo,
+                profileId,
+                profileVersion);
+        }
 
         // ----- Prefetch: translate new text while waiting for it to settle -----
         // When OCR sees new text the pipeline waits for the next OCR pass to confirm it (the settle time,
@@ -2786,13 +2807,23 @@ namespace RSTGameTranslation
 
         /// <summary>
         /// Gets the configured LLM prompt with source_language/target_language placeholders
-        /// replaced by their actual values. Single source of truth for all request paths.
+        /// replaced by their actual values, plus the compiled StoryContext pronoun/glossary
+        /// rules for Group A (LLM) providers.
         /// </summary>
         private string GetLlmPromptWithLanguages()
         {
-            return GetLlmPrompt()
+            string basePrompt = GetLlmPrompt()
                 .Replace("source_language", MapLanguageCode(GetSourceLanguage()))
                 .Replace("target_language", MapLanguageCode(GetTargetLanguage()));
+
+            string currentService = ConfigManager.Instance.GetCurrentTranslationService();
+            var compiled = Learning.Bridge.LearningBridge.Instance.CompileActiveContextForPrompt(
+                currentService,
+                GetTextObjectsSnapshot());
+
+            return string.IsNullOrEmpty(compiled.PromptAddendum)
+                ? basePrompt
+                : basePrompt + "\n\n" + compiled.PromptAddendum;
         }
 
         private string GetSourceLanguage()

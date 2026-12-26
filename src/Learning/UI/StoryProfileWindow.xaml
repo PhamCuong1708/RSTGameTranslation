@@ -1,0 +1,405 @@
+<Window x:Class="RSTGameTranslation.Learning.UI.StoryProfileWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:RSTGameTranslation.Learning.UI"
+        Title="Hồ sơ Xưng hô &amp; Tên riêng — RST Learning"
+        Width="980"
+        Height="700"
+        MinWidth="820"
+        MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource BgBrush}"
+        Foreground="{DynamicResource TextBrush}">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header + Engine Transparency Badge -->
+        <Grid Grid.Row="0" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Vertical">
+                <TextBlock x:Name="HeaderTitleText"
+                           FontSize="16"
+                           FontWeight="Bold"
+                           Foreground="{DynamicResource TextBrush}"
+                           Text="Hồ sơ Xưng hô &amp; Tên riêng"/>
+                <TextBlock x:Name="ActiveProfileSubtitleText"
+                           FontSize="12"
+                           Foreground="{DynamicResource MutedBrush}"
+                           Text="Liên kết RST Game Profile: default | Phiên bản hồ sơ: v1"/>
+            </StackPanel>
+            <ui:EngineStatusBadge Grid.Column="1" VerticalAlignment="Center"/>
+        </Grid>
+
+        <!-- Group B Warning Banner (visible when using Google Free / Microsoft / Yandex / Firefox) -->
+        <Border x:Name="GroupBWarningBanner"
+                Grid.Row="1"
+                Visibility="Collapsed"
+                Background="#33B45309"
+                BorderBrush="{DynamicResource WarningBrush}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="10,6"
+                Margin="0,0,0,8">
+            <TextBlock x:Name="GroupBWarningText"
+                       Foreground="{DynamicResource WarningBrush}"
+                       FontWeight="SemiBold"
+                       TextWrapping="Wrap"/>
+        </Border>
+
+        <!-- Main Tabs -->
+        <TabControl Grid.Row="2" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+            <!-- Tab 1: Profile & Genre Preset -->
+            <TabItem Header="Hồ sơ &amp; Preset">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="Preset thể loại (có thể áp dụng rồi sửa tự do):" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                            <ComboBox x:Name="GenrePresetComboBox" Width="320" Height="30" Margin="0,0,8,0"/>
+                            <Button Content="Áp dụng Preset" Padding="12,4" Click="ApplyPresetButton_Click"/>
+                        </StackPanel>
+
+                        <TextBlock Text="Tên truyện / game:" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="TitleTextBox" Height="30" Margin="0,0,0,10" Padding="6,4"/>
+
+                        <TextBlock Text="Tóm tắt bối cảnh (tuỳ chọn):" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="SynopsisTextBox" Height="64" AcceptsReturn="True" TextWrapping="Wrap" Margin="0,0,0,10" Padding="6,4"/>
+
+                        <TextBlock Text="Giọng văn &amp; quy tắc xưng hô chung:" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="DefaultToneTextBox" Height="64" AcceptsReturn="True" TextWrapping="Wrap" Margin="0,0,0,10" Padding="6,4"/>
+
+                        <TextBlock Text="Quy tắc hậu tố Nhật (-san / -chan / -senpai / -sensei...):" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBox x:Name="HonorificRulesTextBox" Height="72" AcceptsReturn="True" TextWrapping="Wrap" Margin="0,0,0,12" Padding="6,4"/>
+
+                        <Button Content="Lưu hồ sơ (tăng version &amp; xoá cache cũ)" HorizontalAlignment="Left" Padding="16,6" Click="SaveProfileButton_Click"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Tab 2: Characters -->
+            <TabItem Header="Nhân vật">
+                <Grid Margin="10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <DataGrid x:Name="CharactersDataGrid"
+                              Grid.Row="0"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              SelectionMode="Single"
+                              SelectionChanged="CharactersDataGrid_SelectionChanged"
+                              Margin="0,0,0,10">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Tên gốc" Binding="{Binding OriginalName}" Width="120"/>
+                            <DataGridTextColumn Header="Tên dịch" Binding="{Binding CanonicalName}" Width="130"/>
+                            <DataGridTextColumn Header="Giới tính" Binding="{Binding Gender}" Width="80"/>
+                            <DataGridTextColumn Header="Nhóm tuổi" Binding="{Binding AgeGroup}" Width="90"/>
+                            <DataGridTextColumn Header="Tự xưng mặc định" Binding="{Binding DefaultSelfPronoun}" Width="120"/>
+                            <DataGridTextColumn Header="Phong cách nói" Binding="{Binding SpeechStyle}" Width="150"/>
+                            <DataGridTextColumn Header="Ghi chú" Binding="{Binding Notes}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <Border Grid.Row="1" Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,6,6">
+                                <TextBlock Text="Tên gốc (JP/EN):" FontSize="11"/>
+                                <TextBox x:Name="CharOriginalNameBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,6,6">
+                                <TextBlock Text="Tên dịch chuẩn *:" FontSize="11"/>
+                                <TextBox x:Name="CharCanonicalNameBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,6,6">
+                                <TextBlock Text="Giới tính:" FontSize="11"/>
+                                <TextBox x:Name="CharGenderBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="3" Margin="0,0,0,6">
+                                <TextBlock Text="Nhóm tuổi:" FontSize="11"/>
+                                <TextBox x:Name="CharAgeGroupBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,6,6">
+                                <TextBlock Text="Tự xưng mặc định:" FontSize="11"/>
+                                <TextBox x:Name="CharSelfPronounBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,6,6">
+                                <TextBlock Text="Phong cách nói:" FontSize="11"/>
+                                <TextBox x:Name="CharSpeechStyleBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,6,6">
+                                <TextBlock Text="Biệt danh (phân cách dấu phẩy):" FontSize="11"/>
+                                <TextBox x:Name="CharAliasesBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="3" Margin="0,0,0,6">
+                                <TextBlock Text="Ghi chú:" FontSize="11"/>
+                                <TextBox x:Name="CharNotesBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="2" Grid.ColumnSpan="4" Orientation="Horizontal">
+                                <Button Content="Thêm / Cập nhật nhân vật" Padding="12,4" Margin="0,0,8,0" Click="SaveCharacterButton_Click"/>
+                                <Button Content="Làm mới form" Padding="10,4" Margin="0,0,8,0" Click="ClearCharacterFormButton_Click"/>
+                                <Button Content="Xoá nhân vật đang chọn" Padding="10,4" Click="DeleteCharacterButton_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 3: Directed Relationships A -> B -->
+            <TabItem Header="Quan hệ Xưng hô (A → B)">
+                <Grid Margin="10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <DataGrid x:Name="RelationshipsDataGrid"
+                              Grid.Row="0"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              SelectionMode="Single"
+                              SelectionChanged="RelationshipsDataGrid_SelectionChanged"
+                              Margin="0,0,0,10">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Người nói (A)" Binding="{Binding SpeakerName}" Width="160"/>
+                            <DataGridTextColumn Header="Người nghe (B)" Binding="{Binding ListenerName}" Width="160"/>
+                            <DataGridTextColumn Header="A tự xưng" Binding="{Binding SelfPronoun}" Width="130"/>
+                            <DataGridTextColumn Header="A gọi B" Binding="{Binding AddressPronoun}" Width="130"/>
+                            <DataGridTextColumn Header="Sắc thái / Ghi chú" Binding="{Binding ToneNote}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <Border Grid.Row="1" Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="130"/>
+                                <ColumnDefinition Width="130"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,6,6">
+                                <TextBlock Text="Người nói (A):" FontSize="11"/>
+                                <ComboBox x:Name="RelSpeakerComboBox" Height="26" DisplayMemberPath="CanonicalName"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,6,6">
+                                <TextBlock Text="Người nghe (B):" FontSize="11"/>
+                                <ComboBox x:Name="RelListenerComboBox" Height="26" DisplayMemberPath="CanonicalName"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,6,6">
+                                <TextBlock Text="A tự xưng:" FontSize="11"/>
+                                <TextBox x:Name="RelSelfPronounBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="3" Margin="0,0,6,6">
+                                <TextBlock Text="A gọi B:" FontSize="11"/>
+                                <TextBox x:Name="RelAddressPronounBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="4" Margin="0,0,0,6">
+                                <TextBlock Text="Ghi chú sắc thái:" FontSize="11"/>
+                                <TextBox x:Name="RelToneNoteBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.ColumnSpan="5" Orientation="Horizontal">
+                                <Button Content="Lưu quan hệ A → B" Padding="12,4" Margin="0,0,8,0" Click="SaveRelationshipButton_Click"/>
+                                <Button Content="Xoá quan hệ đang chọn" Padding="10,4" Click="DeleteRelationshipButton_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 4: Glossary / Proper Nouns -->
+            <TabItem Header="Tên riêng &amp; Thuật ngữ">
+                <Grid Margin="10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <DataGrid x:Name="GlossaryDataGrid"
+                              Grid.Row="0"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              SelectionMode="Single"
+                              Margin="0,0,0,10">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Loại" Binding="{Binding Category}" Width="100"/>
+                            <DataGridTextColumn Header="Thuật ngữ gốc" Binding="{Binding SourceTerm}" Width="220"/>
+                            <DataGridTextColumn Header="Bản dịch chuẩn" Binding="{Binding TargetTerm}" Width="220"/>
+                            <DataGridTextColumn Header="Ghi chú" Binding="{Binding Notes}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <Border Grid.Row="1" Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="120"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,6,6">
+                                <TextBlock Text="Loại:" FontSize="11"/>
+                                <ComboBox x:Name="GlossaryCategoryComboBox" Height="26">
+                                    <ComboBoxItem Content="Name" IsSelected="True"/>
+                                    <ComboBoxItem Content="Place"/>
+                                    <ComboBoxItem Content="Skill"/>
+                                    <ComboBoxItem Content="Term"/>
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,6,6">
+                                <TextBlock Text="Từ gốc *:" FontSize="11"/>
+                                <TextBox x:Name="GlossarySourceBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,6,6">
+                                <TextBlock Text="Dịch chuẩn *:" FontSize="11"/>
+                                <TextBox x:Name="GlossaryTargetBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="3" Margin="0,0,0,6">
+                                <TextBlock Text="Ghi chú:" FontSize="11"/>
+                                <TextBox x:Name="GlossaryNotesBox" Height="26" Padding="4,2"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.ColumnSpan="4" Orientation="Horizontal">
+                                <Button Content="Lưu thuật ngữ" Padding="12,4" Margin="0,0,8,0" Click="SaveGlossaryButton_Click"/>
+                                <Button Content="Xoá thuật ngữ đang chọn" Padding="10,4" Click="DeleteGlossaryButton_Click"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- Tab 5: Fix & Re-translate + Version History -->
+            <TabItem Header="Sửa Xưng hô &amp; Dịch lại">
+                <Grid Margin="10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Cost estimate preview -->
+                    <Border Grid.Row="0" Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,8">
+                        <TextBlock x:Name="RetranslateEstimateText"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextBrush}"
+                                   TextWrapping="Wrap"
+                                   Text="Ước tính chi phí dịch lại: chưa có khối thoại trong buổi."/>
+                    </Border>
+
+                    <!-- Split: Dialogue Blocks (left) + Translation Version History (right) -->
+                    <Grid Grid.Row="1" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="3*"/>
+                            <ColumnDefinition Width="2*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <DataGrid x:Name="DialogueBlocksDataGrid"
+                                  Grid.Column="0"
+                                  AutoGenerateColumns="False"
+                                  IsReadOnly="True"
+                                  SelectionMode="Single"
+                                  SelectionChanged="DialogueBlocksDataGrid_SelectionChanged"
+                                  Margin="0,0,8,0">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Người nói" Binding="{Binding SpeakerDisplay}" Width="120"/>
+                                <DataGridTextColumn Header="Văn bản gốc" Binding="{Binding SourceText}" Width="*"/>
+                                <DataGridTextColumn Header="Bản dịch mới nhất" Binding="{Binding LatestTranslation}" Width="*"/>
+                                <DataGridTextColumn Header="Phiên bản" Binding="{Binding VersionBadge}" Width="75"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <Border Grid.Column="1" Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Top"
+                                           Text="Lịch sử phiên bản dịch (không ghi đè bản cũ):"
+                                           FontWeight="SemiBold"
+                                           FontSize="12"
+                                           Margin="0,0,0,6"/>
+                                <ListBox x:Name="VersionHistoryListBox" BorderThickness="0" Background="Transparent">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="4,6">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Header}" FontWeight="SemiBold" FontSize="11" Foreground="{DynamicResource MutedBrush}"/>
+                                                    <TextBlock Text="{Binding TranslatedText}" TextWrapping="Wrap" FontSize="12" Margin="0,2,0,0"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </DockPanel>
+                        </Border>
+                    </Grid>
+
+                    <!-- Speaker Assignment Bar -->
+                    <Border Grid.Row="2" Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,8">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Gắn người nói cho khối đang chọn:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="BlockSpeakerComboBox" Width="180" Height="26" DisplayMemberPath="DisplayName" Margin="0,0,8,0"/>
+                            <TextBlock Text="Người nghe:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <ComboBox x:Name="BlockListenerComboBox" Width="160" Height="26" DisplayMemberPath="DisplayName" Margin="0,0,8,0"/>
+                            <Button Content="Lưu người nói" Padding="10,4" Click="AssignSpeakerButton_Click"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Re-translate Actions -->
+                    <StackPanel Grid.Row="3" Orientation="Horizontal">
+                        <Button x:Name="RetranslateCurrentFrameButton"
+                                Content="Dịch lại khung hình hiện tại"
+                                Padding="14,6"
+                                Margin="0,0,10,0"
+                                Click="RetranslateCurrentFrameButton_Click"/>
+                        <Button x:Name="RetranslateSessionButton"
+                                Content="Dịch lại tất cả khối trong buổi"
+                                Padding="14,6"
+                                Margin="0,0,10,0"
+                                Click="RetranslateSessionButton_Click"/>
+                        <Button Content="Tải lại danh sách" Padding="10,6" Click="RefreshDialogueButton_Click"/>
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <!-- Footer Status Bar -->
+        <TextBlock x:Name="FooterStatusText"
+                   Grid.Row="3"
+                   Margin="0,8,0,0"
+                   FontSize="12"
+                   Foreground="{DynamicResource MutedBrush}"
+                   Text="Sẵn sàng."/>
+    </Grid>
+</Window>

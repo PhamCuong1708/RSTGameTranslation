@@ -5,6 +5,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Windows;
+using RSTGameTranslation.Learning.Core.Context;
 using RSTGameTranslation.Learning.Core.CostControl;
 using RSTGameTranslation.Learning.Core.Logging;
 using RSTGameTranslation.Learning.Core.Models;
@@ -40,6 +41,9 @@ public sealed class LearningBridge : IDisposable
     public DpapiSecretStore SecretStore { get; }
     public LearningDbContext Database { get; }
     public ApiBudgetGuard BudgetGuard { get; }
+    public StoryContextRepository StoryContext { get; }
+    public RetranslationWorkflow Retranslation { get; }
+    public string CurrentSessionId { get; } = DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss-") + Guid.NewGuid().ToString("N")[..6];
 
     /// <summary>
     /// Privacy Mode is ON by default: suppresses RST's legacy disk dumps of raw OCR text,
@@ -57,6 +61,8 @@ public sealed class LearningBridge : IDisposable
         SecretStore = new DpapiSecretStore(Paths.SecretsPath);
         Database = new LearningDbContext(Paths.DatabasePath);
         BudgetGuard = new ApiBudgetGuard(Database);
+        StoryContext = new StoryContextRepository(Database);
+        Retranslation = new RetranslationWorkflow(StoryContext, BudgetGuard, Logger);
 
         _engineStatus = new EngineStatusInfo(
             OcrEngine: "OneOCR",
@@ -173,9 +179,80 @@ public sealed class LearningBridge : IDisposable
             _latestSnapshot = snapshot;
         }
 
+        RecordSnapshotTranslations(snapshot);
         UpdateActiveEngines(ocrEngine ?? string.Empty, translationService ?? string.Empty, translationModel ?? string.Empty, clearFallback: false);
         Logger.Info("snapshot_published", engine: translationService, itemCount: blocks.Count);
         SnapshotUpdated?.Invoke(this, snapshot);
+    }
+
+    public StoryContextBundle GetActiveStoryBundle()
+    {
+        Initialize();
+        string rstProfile = ConfigManager.Instance.GetActiveProfile();
+        string srcLang = ConfigManager.Instance.GetSourceLanguage();
+        string tgtLang = ConfigManager.Instance.GetTargetLanguage();
+        return StoryContext.GetOrCreateBundleForRstProfile(rstProfile, srcLang, tgtLang);
+    }
+
+    public CompiledContextResult CompileActiveContextForPrompt(string translationService, IReadOnlyList<TextObject>? currentBlocks = null)
+    {
+        try
+        {
+            StoryContextBundle bundle = GetActiveStoryBundle();
+            var recentPairs = StoryContext.GetRecentDialoguePairs(CurrentSessionId, bundle.Profile.Id, maxCount: 5);
+            IReadOnlyList<CurrentBlockSpeakerHint>? hints = currentBlocks?
+                .Where(b => b != null && !string.IsNullOrWhiteSpace(b.Text))
+                .Select(b => new CurrentBlockSpeakerHint(b.ID, b.Text, null, null))
+                .ToList();
+
+            return ContextPromptCompiler.Compile(translationService, bundle, hints, recentPairs);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("context_compile_failed", ex.GetType().Name, engine: translationService);
+            return new CompiledContextResult(true, string.Empty, 0, false, null);
+        }
+    }
+
+    private void RecordSnapshotTranslations(LearningSnapshot snapshot)
+    {
+        try
+        {
+            Initialize();
+            StoryContextBundle bundle = StoryContext.GetOrCreateBundleForRstProfile(
+                snapshot.ActiveProfileName,
+                snapshot.SourceLanguage,
+                snapshot.TargetLanguage);
+
+            foreach (var block in snapshot.Blocks)
+            {
+                if (string.IsNullOrWhiteSpace(block.TranslatedText))
+                    continue;
+
+                // Deterministic block key per source text in the session so re-translating appends a new version
+                string blockKey = BuildSessionBlockKey(block.SourceText);
+                StoryContext.RecordDialogueTranslation(
+                    sessionId: CurrentSessionId,
+                    profileId: bundle.Profile.Id,
+                    blockKey: blockKey,
+                    sourceText: block.SourceText,
+                    translatedText: block.TranslatedText,
+                    profileVersion: bundle.Profile.Version,
+                    translationService: snapshot.TranslationService,
+                    translationModel: snapshot.TranslationModel);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("dialogue_version_record_failed", ex.GetType().Name);
+        }
+    }
+
+    public static string BuildSessionBlockKey(string sourceText)
+    {
+        byte[] hash = System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes((sourceText ?? string.Empty).Trim()));
+        return "blk_" + Convert.ToHexString(hash)[..12].ToLowerInvariant();
     }
 
     public LearningSnapshot? GetLatestSnapshot()

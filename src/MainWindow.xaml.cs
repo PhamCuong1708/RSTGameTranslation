@@ -4458,6 +4458,24 @@ namespace RSTGameTranslation
             }
         }
 
+        private Learning.UI.StoryProfileWindow? _storyProfileWindow;
+
+        private void TrayStoryProfile_Click(object sender, RoutedEventArgs e)
+        {
+            if (_storyProfileWindow == null || !_storyProfileWindow.IsLoaded)
+            {
+                _storyProfileWindow = new Learning.UI.StoryProfileWindow();
+                _storyProfileWindow.Closed += (_, _) => _storyProfileWindow = null;
+                _storyProfileWindow.Show();
+            }
+            else
+            {
+                if (_storyProfileWindow.WindowState == WindowState.Minimized)
+                    _storyProfileWindow.WindowState = WindowState.Normal;
+                _storyProfileWindow.Activate();
+            }
+        }
+
         private void TrayStartStop_Click(object sender, RoutedEventArgs e)
         {
             OnStartButtonToggleClicked(toggleButton, e);
