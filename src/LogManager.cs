@@ -45,6 +45,9 @@ namespace RSTGameTranslation
         
         public void LogOcrResponse(string jsonData)
         {
+            if (Learning.Bridge.LearningBridge.Instance.IsPrivacyModeEnabled)
+                return;
+
             // Fire-and-forget to avoid blocking
             Task.Run(() =>
             {
@@ -84,6 +87,9 @@ namespace RSTGameTranslation
         // Log LLM request (thread-safe, non-blocking)
         public void LogLlmRequest(string prompt, string jsonData)
         {
+            if (Learning.Bridge.LearningBridge.Instance.IsPrivacyModeEnabled)
+                return;
+
             // Fire-and-forget to avoid blocking
             Task.Run(() =>
             {
@@ -131,6 +137,9 @@ namespace RSTGameTranslation
         // Log LLM reply (thread-safe, non-blocking)
         public void LogLlmReply(string jsonResponse)
         {
+            if (Learning.Bridge.LearningBridge.Instance.IsPrivacyModeEnabled)
+                return;
+
             // Fire-and-forget to avoid blocking
             Task.Run(() =>
             {

@@ -1,0 +1,49 @@
+<UserControl x:Class="RSTGameTranslation.Learning.UI.EngineStatusBadge"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="Transparent">
+    <Border Background="{DynamicResource Surface2Brush}"
+            BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="1"
+            CornerRadius="6"
+            Padding="8,5">
+        <StackPanel Orientation="Vertical">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="OcrEngineText"
+                           Foreground="{DynamicResource TextBrush}"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           Text="OCR: OneOCR"/>
+                <TextBlock Text="  |  "
+                           Foreground="{DynamicResource MutedBrush}"
+                           FontSize="11"/>
+                <TextBlock x:Name="TranslationEngineText"
+                           Foreground="{DynamicResource TextBrush}"
+                           FontSize="11"
+                           FontWeight="SemiBold"
+                           Text="Translate: Gemini"/>
+                <TextBlock Text="  |  "
+                           Foreground="{DynamicResource MutedBrush}"
+                           FontSize="11"/>
+                <TextBlock x:Name="UsageCounterText"
+                           Foreground="{DynamicResource MutedBrush}"
+                           FontSize="11"
+                           Text="AI: 0/200 req"/>
+            </StackPanel>
+
+            <TextBlock x:Name="ContextWarningText"
+                       Visibility="Collapsed"
+                       Margin="0,3,0,0"
+                       Foreground="{DynamicResource WarningBrush}"
+                       FontSize="11"
+                       TextWrapping="Wrap"/>
+
+            <TextBlock x:Name="FallbackWarningText"
+                       Visibility="Collapsed"
+                       Margin="0,3,0,0"
+                       Foreground="{DynamicResource DangerBrush}"
+                       FontSize="11"
+                       TextWrapping="Wrap"/>
+        </StackPanel>
+    </Border>
+</UserControl>

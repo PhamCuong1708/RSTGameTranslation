@@ -701,6 +701,9 @@ namespace RSTGameTranslation
             // Clone() copies lazily, so this costs almost nothing unless the frame is sampled.
             Logic.Instance.SetOcrSourceFrame(ConfigManager.Instance.IsAutoSetOverlayBackground() ? (Bitmap)image.Clone() : null);
 
+            // Retain a 1-slot frame copy for Learning Mode flashcard cropping without affecting overlay hot path.
+            Learning.Bridge.LearningBridge.Instance.UpdateLatestCapturedFrame(image, originX, originY);
+
             // Read UI state here, on the UI thread, before handing the frame to the background
             string sourceLanguage = (sourceLanguageComboBox?.SelectedItem as ComboBoxItem)?.Content?.ToString()!;
             bool useWindowsOcr = GetSelectedOcrMethod() == "Windows OCR";

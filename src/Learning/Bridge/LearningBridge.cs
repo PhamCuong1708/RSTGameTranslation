@@ -1,0 +1,266 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using RSTGameTranslation.Learning.Core.CostControl;
+using RSTGameTranslation.Learning.Core.Logging;
+using RSTGameTranslation.Learning.Core.Models;
+using RSTGameTranslation.Learning.Core.Security;
+using RSTGameTranslation.Learning.Core.Storage;
+
+namespace RSTGameTranslation.Learning.Bridge;
+
+/// <summary>
+/// Minimal, thread-safe integration boundary between RST's live OCR/translation pipeline
+/// and the decoupled Learning Layer. Captures immutable snapshots without modifying
+/// MonitorWindow click-through behavior or blocking the overlay hot path.
+/// </summary>
+public sealed class LearningBridge : IDisposable
+{
+    private static readonly Lazy<LearningBridge> _lazy = new(() => new LearningBridge());
+    public static LearningBridge Instance => _lazy.Value;
+
+    private readonly object _frameLock = new();
+    private readonly object _snapshotLock = new();
+    private readonly object _statusLock = new();
+
+    private Bitmap? _latestCapturedFrame;
+    private int _latestOriginX;
+    private int _latestOriginY;
+
+    private LearningSnapshot? _latestSnapshot;
+    private EngineStatusInfo _engineStatus;
+    private bool _initialized;
+
+    public LearningPaths Paths { get; }
+    public SafeOperationalLogger Logger { get; }
+    public DpapiSecretStore SecretStore { get; }
+    public LearningDbContext Database { get; }
+    public ApiBudgetGuard BudgetGuard { get; }
+
+    /// <summary>
+    /// Privacy Mode is ON by default: suppresses RST's legacy disk dumps of raw OCR text,
+    /// prompts, and LLM replies (last_llm_*.txt, last_ocr_response.json).
+    /// </summary>
+    public bool IsPrivacyModeEnabled { get; set; } = true;
+
+    public event EventHandler<LearningSnapshot>? SnapshotUpdated;
+    public event EventHandler<EngineStatusInfo>? EngineStatusChanged;
+
+    private LearningBridge()
+    {
+        Paths = new LearningPaths();
+        Logger = new SafeOperationalLogger(Paths.OperationalLogPath);
+        SecretStore = new DpapiSecretStore(Paths.SecretsPath);
+        Database = new LearningDbContext(Paths.DatabasePath);
+        BudgetGuard = new ApiBudgetGuard(Database);
+
+        _engineStatus = new EngineStatusInfo(
+            OcrEngine: "OneOCR",
+            TranslationService: "Gemini",
+            TranslationModel: string.Empty,
+            SupportsPronounConsistency: true,
+            ActiveFallback: null);
+    }
+
+    public void Initialize()
+    {
+        if (_initialized)
+            return;
+
+        try
+        {
+            Paths.EnsureDirectoriesExist();
+            Database.InitializeSchema();
+            _initialized = true;
+            Logger.Info("learning_bridge_initialized");
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("learning_bridge_init_failed", ex.GetType().Name);
+        }
+    }
+
+    /// <summary>
+    /// Retains a single latest captured region frame in RAM (disposing the previous one)
+    /// so Learning Mode can crop flashcard context images even when AutoSetOverlayBackground is off.
+    /// </summary>
+    public void UpdateLatestCapturedFrame(Bitmap frame, int originX, int originY)
+    {
+        if (frame == null)
+            return;
+
+        Bitmap copy;
+        try
+        {
+            copy = new Bitmap(frame);
+        }
+        catch
+        {
+            return;
+        }
+
+        lock (_frameLock)
+        {
+            _latestCapturedFrame?.Dispose();
+            _latestCapturedFrame = copy;
+            _latestOriginX = originX;
+            _latestOriginY = originY;
+        }
+    }
+
+    /// <summary>
+    /// Publishes an immutable point-in-time snapshot after OCR/translation completes.
+    /// </summary>
+    public void PublishCompletedSnapshot(
+        IReadOnlyList<TextObject> textObjects,
+        string sourceLanguage,
+        string targetLanguage,
+        string ocrEngine,
+        string translationService,
+        string translationModel,
+        string activeProfileName,
+        double dpiScaleX,
+        double dpiScaleY)
+    {
+        if (textObjects == null || textObjects.Count == 0)
+            return;
+
+        double safeScaleX = dpiScaleX > 0 ? dpiScaleX : 1.0;
+        double safeScaleY = dpiScaleY > 0 ? dpiScaleY : 1.0;
+
+        byte[]? framePng = EncodeLatestFramePng();
+
+        var blocks = textObjects
+            .Where(t => t != null && !string.IsNullOrWhiteSpace(t.Text))
+            .Select(t => new SnapshotTextBlock(
+                Id: t.ID,
+                SourceText: t.Text,
+                TranslatedText: t.TextTranslated ?? string.Empty,
+                BoundsDip: new RectD(t.X, t.Y, t.Width, t.Height),
+                BoundsPixel: new IntRect(
+                    (int)Math.Round(t.X * safeScaleX),
+                    (int)Math.Round(t.Y * safeScaleY),
+                    Math.Max(1, (int)Math.Round(t.Width * safeScaleX)),
+                    Math.Max(1, (int)Math.Round(t.Height * safeScaleY))),
+                IsRightToLeft: t.FlowDirection == System.Windows.FlowDirection.RightToLeft,
+                CaptureOriginX: (int)Math.Round(t.CaptureX),
+                CaptureOriginY: (int)Math.Round(t.CaptureY)))
+            .ToList();
+
+        if (blocks.Count == 0)
+            return;
+
+        var snapshot = new LearningSnapshot(
+            SnapshotId: Guid.NewGuid(),
+            CapturedAtUtc: DateTimeOffset.UtcNow,
+            SourceLanguage: sourceLanguage ?? string.Empty,
+            TargetLanguage: targetLanguage ?? string.Empty,
+            OcrEngine: ocrEngine ?? string.Empty,
+            TranslationService: translationService ?? string.Empty,
+            TranslationModel: translationModel ?? string.Empty,
+            ActiveProfileName: activeProfileName ?? string.Empty,
+            DpiScaleX: safeScaleX,
+            DpiScaleY: safeScaleY,
+            Blocks: blocks,
+            CapturedFramePngBytes: framePng);
+
+        lock (_snapshotLock)
+        {
+            _latestSnapshot = snapshot;
+        }
+
+        UpdateActiveEngines(ocrEngine ?? string.Empty, translationService ?? string.Empty, translationModel ?? string.Empty, clearFallback: false);
+        Logger.Info("snapshot_published", engine: translationService, itemCount: blocks.Count);
+        SnapshotUpdated?.Invoke(this, snapshot);
+    }
+
+    public LearningSnapshot? GetLatestSnapshot()
+    {
+        lock (_snapshotLock)
+        {
+            return _latestSnapshot;
+        }
+    }
+
+    public EngineStatusInfo GetEngineStatus()
+    {
+        lock (_statusLock)
+        {
+            return _engineStatus;
+        }
+    }
+
+    public void UpdateActiveEngines(string ocrEngine, string translationService, string translationModel, bool clearFallback = true)
+    {
+        EngineStatusInfo updated;
+        lock (_statusLock)
+        {
+            FallbackNotice? fallback = clearFallback ? null : _engineStatus.ActiveFallback;
+            if (fallback != null && !string.Equals(fallback.PrimaryEngine, translationService, StringComparison.OrdinalIgnoreCase))
+            {
+                fallback = null;
+            }
+
+            updated = new EngineStatusInfo(
+                OcrEngine: ocrEngine,
+                TranslationService: translationService,
+                TranslationModel: translationModel,
+                SupportsPronounConsistency: ProviderCapabilityCatalog.SupportsPronounConsistency(translationService),
+                ActiveFallback: fallback);
+            _engineStatus = updated;
+        }
+
+        EngineStatusChanged?.Invoke(this, updated);
+    }
+
+    /// <summary>
+    /// Surfaces any engine fallback (e.g., Google Free -> Microsoft/Yandex, GPU -> CPU)
+    /// transparently to the UI and operational log.
+    /// </summary>
+    public void ReportFallback(string primaryEngine, string fallbackEngine, string reason)
+    {
+        EngineStatusInfo updated;
+        lock (_statusLock)
+        {
+            var notice = new FallbackNotice(primaryEngine, fallbackEngine, reason, DateTimeOffset.UtcNow);
+            updated = _engineStatus with { ActiveFallback = notice };
+            _engineStatus = updated;
+        }
+
+        Logger.Warn("engine_fallback", engine: fallbackEngine, errorCode: "FALLBACK_ACTIVATED");
+        EngineStatusChanged?.Invoke(this, updated);
+    }
+
+    private byte[]? EncodeLatestFramePng()
+    {
+        lock (_frameLock)
+        {
+            if (_latestCapturedFrame == null)
+                return null;
+
+            try
+            {
+                using var ms = new MemoryStream();
+                _latestCapturedFrame.Save(ms, ImageFormat.Png);
+                return ms.ToArray();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_frameLock)
+        {
+            _latestCapturedFrame?.Dispose();
+            _latestCapturedFrame = null;
+        }
+    }
+}

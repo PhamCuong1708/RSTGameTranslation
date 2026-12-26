@@ -147,6 +147,7 @@ namespace RSTGameTranslation
             {
                 // Initialize resources, settings, etc.
                 Console.WriteLine("Logic initialized");
+                Learning.Bridge.LearningBridge.Instance.Initialize();
 
                 // Load configuration
                 string geminiApiKey = ConfigManager.Instance.GetGeminiApiKey();
@@ -659,6 +660,7 @@ namespace RSTGameTranslation
                                             // twice and cause the text to be spoken twice.
                                             _lastChangeTime = DateTime.MinValue;
                                             MainWindow.Instance.AddTranslationToHistory(combinedText, combinedText);
+                                            PublishLearningSnapshotSafe(currentTextObjects, "None", string.Empty);
 
                                             // Mirror the one-shot latch normally set at the end of
                                             // TranslateTextObjectsAsync: when auto-OCR is off, stop
@@ -1848,6 +1850,7 @@ namespace RSTGameTranslation
                 Console.WriteLine("Logic finalized");
 
                 SetOcrSourceFrame(null);
+                Learning.Bridge.LearningBridge.Instance.Dispose();
 
                 // Clear all text objects
                 ClearAllTextObjects();
@@ -2419,6 +2422,8 @@ namespace RSTGameTranslation
                 // A response that could not be parsed into any translated text also counts as a failure
                 OnboardingTips.OnTranslationResult(currentService, currentTextObjects.Any(t => !string.IsNullOrEmpty(t.TextTranslated)));
 
+                PublishLearningSnapshotSafe(currentTextObjects, currentService, currentModel);
+
                 if (cacheEnabled)
                 {
                     foreach (var textObject in currentTextObjects)
@@ -2452,6 +2457,34 @@ namespace RSTGameTranslation
 
         // Set when the user asks to retry, so that one translation goes to the service even if cached
         private bool _bypassTranslationCacheOnce;
+
+        private void PublishLearningSnapshotSafe(IReadOnlyList<TextObject> textObjects, string translationService, string translationModel)
+        {
+            try
+            {
+                double dpiScaleX = 1.0;
+                double dpiScaleY = 1.0;
+                if (MonitorWindow.Instance != null)
+                {
+                    DpiHelper.GetWindowRenderDpi(MonitorWindow.Instance, out dpiScaleX, out dpiScaleY);
+                }
+
+                Learning.Bridge.LearningBridge.Instance.PublishCompletedSnapshot(
+                    textObjects: textObjects,
+                    sourceLanguage: GetSourceLanguage(),
+                    targetLanguage: GetTargetLanguage(),
+                    ocrEngine: ConfigManager.Instance.GetOcrMethod(),
+                    translationService: translationService,
+                    translationModel: translationModel,
+                    activeProfileName: ConfigManager.Instance.GetActiveProfile(),
+                    dpiScaleX: dpiScaleX,
+                    dpiScaleY: dpiScaleY);
+            }
+            catch (Exception ex)
+            {
+                Learning.Bridge.LearningBridge.Instance.Logger.Error("snapshot_publish_failed", ex.GetType().Name);
+            }
+        }
 
         // Bumped when the screen text changes while an OCR translation is in flight: that translation is then
         // dropped (its result only fills the cache) and the new text is translated without waiting for it

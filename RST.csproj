@@ -76,6 +76,10 @@
   </ItemGroup>
   
   <ItemGroup>
+    <ProjectReference Include="learning\RST.Learning.Core\RST.Learning.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Compile Include="src\**\*.cs" />
     <None Remove="src\**\*.xaml" />
     <ApplicationDefinition Include="src\App.xaml" />

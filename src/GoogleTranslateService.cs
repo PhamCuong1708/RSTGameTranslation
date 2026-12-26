@@ -436,6 +436,7 @@ namespace RSTGameTranslation
             try
             {
                 Console.WriteLine($"{reason}, translating with {fallback} meanwhile");
+                Learning.Bridge.LearningBridge.Instance.ReportFallback("Google Translate", fallback, reason);
                 ITranslationService service = TranslationServiceFactory.CreateService(fallback);
                 return await service.TranslateAsync(jsonData, prompt);
             }
