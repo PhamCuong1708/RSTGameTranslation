@@ -235,6 +235,36 @@ public sealed class LearningBridge : IDisposable
         EngineStatusChanged?.Invoke(this, updated);
     }
 
+    public void ReportBudgetBlocked(string serviceName, string reasonCode)
+    {
+        EngineStatusInfo updated;
+        lock (_statusLock)
+        {
+            updated = _engineStatus with { BudgetBlockedReason = $"{serviceName}: {reasonCode}" };
+            _engineStatus = updated;
+        }
+
+        EngineStatusChanged?.Invoke(this, updated);
+    }
+
+    public void ClearBudgetBlocked()
+    {
+        EngineStatusInfo? updated = null;
+        lock (_statusLock)
+        {
+            if (_engineStatus.BudgetBlockedReason != null)
+            {
+                updated = _engineStatus with { BudgetBlockedReason = null };
+                _engineStatus = updated;
+            }
+        }
+
+        if (updated != null)
+        {
+            EngineStatusChanged?.Invoke(this, updated);
+        }
+    }
+
     private byte[]? EncodeLatestFramePng()
     {
         lock (_frameLock)

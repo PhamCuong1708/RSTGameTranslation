@@ -428,6 +428,12 @@ namespace RSTGameTranslation
 
                 // A profile may carry its own ignore phrases
                 _ignorePhraseSet = null;
+
+                // Migrate any legacy plaintext API keys into Windows DPAPI and scrub config.txt
+                if (filePath == _configFilePath)
+                {
+                    MigratePlaintextApiKeysToDpapi();
+                }
             }
             catch (Exception ex)
             {
@@ -1104,30 +1110,71 @@ namespace RSTGameTranslation
             }
         }
 
+        private void MigratePlaintextApiKeysToDpapi()
+        {
+            var bridge = Learning.Bridge.LearningBridge.Instance;
+            bridge.Initialize();
+            string customUrl = GetValue(CUSTOM_API_URL, "");
+            var report = Learning.Core.Security.ApiKeyMigrationService.MigratePlaintextKeys(
+                _configValues,
+                bridge.SecretStore,
+                customUrl,
+                bridge.Logger);
+
+            if (report.MigratedKeyCount > 0)
+            {
+                SaveConfig();
+            }
+        }
+
+        private string GetProtectedApiKey(string configKey)
+        {
+            var bridge = Learning.Bridge.LearningBridge.Instance;
+            string endpoint = Learning.Core.Security.ApiKeyMigrationService.GetCanonicalEndpoint(configKey, GetValue(CUSTOM_API_URL, ""));
+            var lookup = bridge.SecretStore.TryGetSecretForRequest(configKey, endpoint);
+            return lookup.IsUsable ? lookup.SecretValue! : "";
+        }
+
+        private void SetProtectedApiKey(string configKey, string apiKey)
+        {
+            var bridge = Learning.Bridge.LearningBridge.Instance;
+            bridge.Initialize();
+            if (!Learning.Core.Security.ApiKeyMigrationService.IsPlaintextSecret(apiKey))
+            {
+                bridge.SecretStore.RemoveSecret(configKey);
+                _configValues[configKey] = "";
+            }
+            else
+            {
+                string endpoint = Learning.Core.Security.ApiKeyMigrationService.GetCanonicalEndpoint(configKey, GetValue(CUSTOM_API_URL, ""));
+                bridge.SecretStore.SetSecret(configKey, endpoint, apiKey);
+                _configValues[configKey] = Learning.Core.Security.ApiKeyMigrationService.DpapiMarker;
+            }
+            SaveConfig();
+        }
+
         // Get Gemini API key
         public string GetGeminiApiKey()
         {
-            return GetValue(GEMINI_API_KEY);
+            return GetProtectedApiKey(GEMINI_API_KEY);
         }
 
         // Set Gemini API key
         public void SetGeminiApiKey(string apiKey)
         {
-            _configValues[GEMINI_API_KEY] = apiKey;
-            SaveConfig();
+            SetProtectedApiKey(GEMINI_API_KEY, apiKey);
         }
 
         // Get Groq API key
         public string GetGroqApiKey()
         {
-            return GetValue(GROQ_API_KEY);
+            return GetProtectedApiKey(GROQ_API_KEY);
         }
 
-        // Set Gemini API key
+        // Set Groq API key
         public void SetGroqApiKey(string apiKey)
         {
-            _configValues[GROQ_API_KEY] = apiKey;
-            SaveConfig();
+            SetProtectedApiKey(GROQ_API_KEY, apiKey);
         }
 
         // Hotkey function name -> (config key, default hotkey). "Toggle Exclude Regions" is a legacy alias.
@@ -1221,14 +1268,13 @@ namespace RSTGameTranslation
         // Get Mistral API key
         public string GetMistralApiKey()
         {
-            return GetValue(MISTRAL_API_KEY);
+            return GetProtectedApiKey(MISTRAL_API_KEY);
         }
 
         // Set Mistral API key
         public void SetMistralApiKey(string apiKey)
         {
-            _configValues[MISTRAL_API_KEY] = apiKey;
-            SaveConfig();
+            SetProtectedApiKey(MISTRAL_API_KEY, apiKey);
         }
 
         // Get/Set Ollama URL
@@ -1705,14 +1751,13 @@ namespace RSTGameTranslation
         // Get custom API key
         public string GetCustomApiKey()
         {
-            return GetValue(CUSTOM_API_KEY, "");
+            return GetProtectedApiKey(CUSTOM_API_KEY);
         }
 
         // Set custom API key
         public void SetCustomApiKey(string apiKey)
         {
-            _configValues[CUSTOM_API_KEY] = apiKey;
-            SaveConfig();
+            SetProtectedApiKey(CUSTOM_API_KEY, apiKey);
         }
 
         // Get custom API url
@@ -2767,13 +2812,12 @@ namespace RSTGameTranslation
         // Get/Set ElevenLabs API key
         public string GetElevenLabsApiKey()
         {
-            return GetValue(ELEVENLABS_API_KEY, "");
+            return GetProtectedApiKey(ELEVENLABS_API_KEY);
         }
 
         public void SetElevenLabsApiKey(string apiKey)
         {
-            _configValues[ELEVENLABS_API_KEY] = apiKey;
-            SaveConfig();
+            SetProtectedApiKey(ELEVENLABS_API_KEY, apiKey);
             Console.WriteLine("ElevenLabs API key updated");
         }
 
@@ -2829,13 +2873,12 @@ namespace RSTGameTranslation
         // Get/Set Google TTS API key
         public string GetGoogleTtsApiKey()
         {
-            return GetValue(GOOGLE_TTS_API_KEY, "");
+            return GetProtectedApiKey(GOOGLE_TTS_API_KEY);
         }
 
         public void SetGoogleTtsApiKey(string apiKey)
         {
-            _configValues[GOOGLE_TTS_API_KEY] = apiKey;
-            SaveConfig();
+            SetProtectedApiKey(GOOGLE_TTS_API_KEY, apiKey);
             Console.WriteLine("Google TTS API key updated");
         }
 
@@ -2944,13 +2987,12 @@ namespace RSTGameTranslation
         // Get/Set ChatGPT API key
         public string GetChatGptApiKey()
         {
-            return GetValue(CHATGPT_API_KEY, "");
+            return GetProtectedApiKey(CHATGPT_API_KEY);
         }
 
         public void SetChatGptApiKey(string apiKey)
         {
-            _configValues[CHATGPT_API_KEY] = apiKey;
-            SaveConfig();
+            SetProtectedApiKey(CHATGPT_API_KEY, apiKey);
             Console.WriteLine("ChatGPT API key updated");
         }
 
@@ -3253,7 +3295,7 @@ namespace RSTGameTranslation
                     return result;
             }
 
-            string keysValue = GetValue(keysConfigKey, "");
+            string keysValue = GetProtectedApiKey(keysConfigKey);
             if (!string.IsNullOrEmpty(keysValue))
             {
                 string[] keys = keysValue.Split(new[] { "+++" }, StringSplitOptions.RemoveEmptyEntries);
@@ -3326,19 +3368,11 @@ namespace RSTGameTranslation
             }
 
             string keysValue = string.Join("+++", keys);
-            _configValues[keysConfigKey] = keysValue;
-            SaveConfig();
+            SetProtectedApiKey(keysConfigKey, keysValue);
 
             // Update current api key
             string singleKeyConfigKey = GetSingleKeyConfigKey(serviceType);
-            if (keys.Count > 0)
-            {
-                _configValues[singleKeyConfigKey] = keys[0];
-            }
-            else
-            {
-                _configValues[singleKeyConfigKey] = "";
-            }
+            SetProtectedApiKey(singleKeyConfigKey, keys.Count > 0 ? keys[0] : "");
 
             Console.WriteLine($"Saved {keys.Count} API keys for {serviceType}");
         }
@@ -3361,8 +3395,7 @@ namespace RSTGameTranslation
             }
             // Always update single keys with the latest key
             string singleKeyConfigKey = GetSingleKeyConfigKey(serviceType);
-            _configValues[singleKeyConfigKey] = apiKey;
-            SaveConfig();
+            SetProtectedApiKey(singleKeyConfigKey, apiKey);
         }
 
         // Retrieve configuration key for single key based on service type
@@ -3393,7 +3426,7 @@ namespace RSTGameTranslation
         public string GetCurrentApiKey(string serviceType)
         {
             string configKey = GetSingleKeyConfigKey(serviceType);
-            return configKey.Length > 0 ? GetValue(configKey, "") : "";
+            return configKey.Length > 0 ? GetProtectedApiKey(configKey) : "";
         }
 
         public void SetCurrentApiKey(string serviceType, string apiKey)
@@ -3401,8 +3434,7 @@ namespace RSTGameTranslation
             string configKey = GetSingleKeyConfigKey(serviceType);
             if (configKey.Length == 0)
                 return;
-            _configValues[configKey] = apiKey;
-            SaveConfig();
+            SetProtectedApiKey(configKey, apiKey);
         }
 
         // Set whether translated text should be kept until replaced
@@ -3618,27 +3650,25 @@ namespace RSTGameTranslation
 
         public string GetGoogleTranslateApiKey()
         {
-            return GetValue(GOOGLE_TRANSLATE_API_KEY, "");
+            return GetProtectedApiKey(GOOGLE_TRANSLATE_API_KEY);
         }
 
         public void SetGoogleTranslateApiKey(string apiKey)
         {
-            _configValues[GOOGLE_TRANSLATE_API_KEY] = apiKey;
-            SaveConfig();
+            SetProtectedApiKey(GOOGLE_TRANSLATE_API_KEY, apiKey);
             Console.WriteLine("Google Translate API key updated");
         }
 
         // Get Microsoft API key (single)
         public string GetMicrosoftApiKey()
         {
-            return GetValue(MICROSOFT_API_KEY, "");
+            return GetProtectedApiKey(MICROSOFT_API_KEY);
         }
 
         // Set Microsoft API key (single)
         public void SetMicrosoftApiKey(string apiKey)
         {
-            _configValues[MICROSOFT_API_KEY] = apiKey;
-            SaveConfig();
+            SetProtectedApiKey(MICROSOFT_API_KEY, apiKey);
             Console.WriteLine("Microsoft API key updated");
         }
 
@@ -3684,12 +3714,11 @@ namespace RSTGameTranslation
         }
         public string GetOpenAiRealtimeApiKey()
         {
-            return GetValue(OPENAI_REALTIME_API_KEY, "");
+            return GetProtectedApiKey(OPENAI_REALTIME_API_KEY);
         }
         public void SetOpenAiRealtimeApiKey(string apiKey)
         {
-            _configValues[OPENAI_REALTIME_API_KEY] = apiKey;
-            SaveConfig();
+            SetProtectedApiKey(OPENAI_REALTIME_API_KEY, apiKey);
         }
         // Get whether audio service should auto-translate transcripts
         public bool IsAudioServiceAutoTranslateEnabled()

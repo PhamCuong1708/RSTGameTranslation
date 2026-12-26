@@ -19,7 +19,8 @@ public sealed record EngineStatusInfo(
     string TranslationService,
     string TranslationModel,
     bool SupportsPronounConsistency,
-    FallbackNotice? ActiveFallback);
+    FallbackNotice? ActiveFallback,
+    string? BudgetBlockedReason = null);
 
 /// <summary>
 /// Authoritative classification of RST's 11 translation providers regarding whether

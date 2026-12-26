@@ -1,4 +1,6 @@
 using System;
+using RSTGameTranslation.Learning.Bridge;
+using RSTGameTranslation.Learning.Core.CostControl;
 
 namespace RSTGameTranslation
 {
@@ -14,8 +16,7 @@ namespace RSTGameTranslation
         public static ITranslationService CreateService()
         {
             string currentService = ConfigManager.Instance.GetCurrentTranslationService();
-            
-            return currentService switch
+            return WrapIfMetered(currentService, currentService switch
             {
                 "Gemini" => new GeminiTranslationService(),
                 "Ollama" => new OllamaTranslationService(),
@@ -29,7 +30,7 @@ namespace RSTGameTranslation
                 "Microsoft" => new MicrosoftLegacyTranslationService(),
                 FirefoxTranslationService.ServiceName => new FirefoxTranslationService(),
                 _ => new GeminiTranslationService() // Default to Gemini if unknown
-            };
+            });
         }
         
         /// <summary>
@@ -39,7 +40,7 @@ namespace RSTGameTranslation
         /// <returns>An implementation of ITranslationService</returns>
         public static ITranslationService CreateService(string serviceName)
         {
-            return serviceName switch
+            return WrapIfMetered(serviceName, serviceName switch
             {
                 "Gemini" => new GeminiTranslationService(),
                 "Ollama" => new OllamaTranslationService(),
@@ -53,7 +54,15 @@ namespace RSTGameTranslation
                 "Microsoft" => new MicrosoftLegacyTranslationService(),
                 FirefoxTranslationService.ServiceName => new FirefoxTranslationService(),
                 _ => throw new ArgumentException($"Unknown translation service: {serviceName}")
-            };
+            });
+        }
+
+        private static ITranslationService WrapIfMetered(string serviceName, ITranslationService inner)
+        {
+            bool useGoogleCloud = ConfigManager.Instance.GetGoogleTranslateUseCloudApi();
+            return TokenUsageExtractor.IsMeteredCloudProvider(serviceName, useGoogleCloud)
+                ? new BudgetGuardedTranslationService(inner, serviceName)
+                : inner;
         }
     }
 }

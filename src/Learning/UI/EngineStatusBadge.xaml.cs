@@ -74,6 +74,17 @@ public partial class EngineStatusBadge : System.Windows.Controls.UserControl
         {
             FallbackWarningText.Visibility = Visibility.Collapsed;
         }
+
+        if (!string.IsNullOrWhiteSpace(status.BudgetBlockedReason))
+        {
+            BudgetBlockedText.Text =
+                $"Đã chạm hạn mức AI ngày — tạm chặn gọi API ({status.BudgetBlockedReason}).";
+            BudgetBlockedText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            BudgetBlockedText.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void RenderUsage(UsageSnapshot usage)

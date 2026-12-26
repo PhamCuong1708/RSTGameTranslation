@@ -44,6 +44,14 @@
                        Foreground="{DynamicResource DangerBrush}"
                        FontSize="11"
                        TextWrapping="Wrap"/>
+
+            <TextBlock x:Name="BudgetBlockedText"
+                       Visibility="Collapsed"
+                       Margin="0,3,0,0"
+                       Foreground="{DynamicResource DangerBrush}"
+                       FontWeight="SemiBold"
+                       FontSize="11"
+                       TextWrapping="Wrap"/>
         </StackPanel>
     </Border>
 </UserControl>

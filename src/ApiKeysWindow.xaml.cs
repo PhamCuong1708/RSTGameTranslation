@@ -18,14 +18,14 @@ namespace RSTGameTranslation
             _serviceType = serviceType;
             Title = $"{_serviceType} API Keys";
             
-            // Populate the list with existing keys
+            // Populate the list without ever exposing key characters in the UI
+            int index = 1;
             foreach (var key in apiKeys)
             {
                 if (!string.IsNullOrEmpty(key))
                 {
-                    // Mask API keys for display
-                    string maskedKey = MaskApiKey(key);
-                    _apiKeys.Add(maskedKey);
+                    _apiKeys.Add($"Key #{index} (DPAPI protected)");
+                    index++;
                 }
             }
             
