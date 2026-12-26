@@ -1,8 +1,16 @@
 # Kế hoạch Kiến trúc & Lộ trình Lớp Học Ngôn Ngữ (Learning Layer) cho RSTGameTranslation
 
-> **Trạng thái**: Giai đoạn 0 — Audit & Lập kế hoạch (chưa sửa code tính năng, chưa thêm thư viện/dữ liệu).  
+> **Trạng thái**: Giai đoạn 0 — Hoàn tất Audit & Đã chốt Quyết định Thiết kế (sẵn sàng chuyển sang Giai đoạn 1 khi người dùng xác nhận).  
 > **Phạm vi ngôn ngữ**: Ưu tiên tiếng Anh (`en`) + tiếng Nhật (`ja`), thiết kế mở cho tiếng Trung (`zh`) / tiếng Hàn (`ko`).  
 > **Mục tiêu cốt lõi**: Giữ nguyên 100% tính năng dịch overlay thời gian thực của RST; bổ sung lớp Học ngôn ngữ tách biệt và hệ thống **nhất quán xưng hô + tên riêng** theo từng truyện/game (có thể sửa xưng hô và dịch lại tức thì).
+
+### Quyết định Thiết kế đã Chốt (Locked Decisions)
+1. **Phím tắt lớp Học (không trùng RST)**: `Ctrl+Alt+H` (bật/tắt chế độ Học), `Ctrl+Alt+V` (danh sách Từ vựng), `Ctrl+Alt+R` (ôn Flashcard FSRS), `Esc` (bắt cục bộ trong cửa sổ Học để thoát).
+2. **Bảo mật DPAPI & Chính sách Log cho code RST gốc**:
+   - Toàn bộ lớp Học dùng Windows DPAPI (`CurrentUser` + entropy theo `(providerId + normalizedEndpointUrl)`) và `SafeOperationalLogger`.
+   - Bổ sung **Privacy Mode (mặc định BẬT)** vào `LogManager` của RST gốc để chặn ghi `last_llm_request_sent.txt`, `last_llm_reply_received.txt`, `last_ocr_response.json`; đồng thời cung cấp cơ chế di chuyển/lưu API key sang DPAPI (`%AppData%\RSTGameTranslation\learning\secrets.dat`) và không hiển thị lại key trên UI mới.
+3. **Từ điển Tiếng Anh offline**: Dùng **Open English WordNet** (Anh–Anh) **kèm gói từ điển Anh–Việt offline** (dữ liệu mở FreeDict/Wiktionary biên dịch sang SQLite, tải/import 1 lần vào `%AppData%\RSTGameTranslation\learning\dicts\`).
+4. **Hành vi Auto-OCR khi vào chế độ Học**: Tự động tạm dừng Auto-OCR khi bật chế độ Học và tự động khôi phục trạng thái cũ khi thoát (`Esc` hoặc `Ctrl+Alt+H`).
 
 ---
 
