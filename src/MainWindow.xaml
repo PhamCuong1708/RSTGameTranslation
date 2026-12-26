@@ -579,6 +579,7 @@
                     <MenuItem Header="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Btn_Overlay]}" Click="TrayOverlay_Click" />
                     <Separator />
                     <MenuItem Header="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Btn_Settings]}" Click="TraySettings_Click" />
+                    <MenuItem Header="Chế độ Học (Ctrl+Alt+H)" Click="TrayLearningMode_Click" />
                     <MenuItem Header="Hồ sơ Xưng hô &amp; Tên riêng..." Click="TrayStoryProfile_Click" />
                     <Separator />
                     <MenuItem Header="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Btn_Exit]}" Click="TrayExit_Click" />

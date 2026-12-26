@@ -25,6 +25,7 @@ namespace RSTGameTranslation
         public static event EventHandler? ClearAreasRequested;
         public static event EventHandler? RetryTranslationRequested;
         public static event EventHandler? ToggleExcludeRegionsRequested;
+        public static event EventHandler? LearningModeToggleRequested;
         
         #endregion
         
@@ -121,6 +122,7 @@ namespace RSTGameTranslation
             ("Swap Languages", () => SwapLanguagesRequested?.Invoke(null, EventArgs.Empty)),
             ("Retry Translation", () => RetryTranslationRequested?.Invoke(null, EventArgs.Empty)),
             ("Select Exclude Region", () => ToggleExcludeRegionsRequested?.Invoke(null, EventArgs.Empty)),
+            ("Learning Mode", () => LearningModeToggleRequested?.Invoke(null, EventArgs.Empty)),
         };
 
         private static readonly Dictionary<string, int> _keyCodeMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);

@@ -452,6 +452,7 @@ namespace RSTGameTranslation
             KeyboardShortcuts.ClearSelectedAreaRequested += (s, e) => clearSelectedArea();
             KeyboardShortcuts.ShowAreaRequested += (s, e) => ShowAreaButton_Click(showAreaButton, new RoutedEventArgs());
             KeyboardShortcuts.SelectAreaRequested += (s, index) => SwitchToTranslationArea(index);
+            KeyboardShortcuts.LearningModeToggleRequested += (s, e) => ToggleLearningOverlay();
 
             // Audio service hotkey
             KeyboardShortcuts.AudioServiceToggleRequested += async (s, e) =>
@@ -4459,6 +4460,44 @@ namespace RSTGameTranslation
         }
 
         private Learning.UI.StoryProfileWindow? _storyProfileWindow;
+        private Learning.UI.LearningOverlayWindow? _learningOverlayWindow;
+        private bool _autoOcrWasEnabledBeforeLearning;
+
+        private void TrayLearningMode_Click(object sender, RoutedEventArgs e)
+        {
+            ToggleLearningOverlay();
+        }
+
+        private void ToggleLearningOverlay()
+        {
+            if (_learningOverlayWindow != null && _learningOverlayWindow.IsLoaded)
+            {
+                _learningOverlayWindow.Close();
+                return;
+            }
+
+            // Remember and auto-pause Auto-OCR while Learning Mode is open
+            _autoOcrWasEnabledBeforeLearning = ConfigManager.Instance.IsAutoOCREnabled();
+            if (_autoOcrWasEnabledBeforeLearning)
+            {
+                ConfigManager.Instance.SetAutoOCR(false);
+                isStopOCR = true;
+            }
+
+            var snapshot = Learning.Bridge.LearningBridge.Instance.GetLatestSnapshot();
+            _learningOverlayWindow = new Learning.UI.LearningOverlayWindow(snapshot);
+            _learningOverlayWindow.Closed += (_, _) =>
+            {
+                _learningOverlayWindow = null;
+                if (_autoOcrWasEnabledBeforeLearning)
+                {
+                    ConfigManager.Instance.SetAutoOCR(true);
+                    isStopOCR = false;
+                }
+            };
+            _learningOverlayWindow.Show();
+            _learningOverlayWindow.Activate();
+        }
 
         private void TrayStoryProfile_Click(object sender, RoutedEventArgs e)
         {

@@ -1,0 +1,177 @@
+<Window x:Class="RSTGameTranslation.Learning.UI.LearningOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:RSTGameTranslation.Learning.UI"
+        Title="Chế độ Học — RST Learning Overlay (Nhấn Esc để thoát)"
+        Width="1080"
+        Height="720"
+        MinWidth="860"
+        MinHeight="560"
+        Topmost="True"
+        WindowStartupLocation="CenterScreen"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        Background="{DynamicResource BgBrush}"
+        Foreground="{DynamicResource TextBrush}">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header: Engine Transparency + Dictionary Manager + Exit hint -->
+        <Grid Grid.Row="0" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Vertical">
+                <TextBlock Text="Chế độ Học (Auto-OCR đã tự tạm dừng — nhấn Esc để thoát)"
+                           FontSize="15" FontWeight="Bold"/>
+                <TextBlock x:Name="SnapshotMetaText"
+                           FontSize="12" Foreground="{DynamicResource MutedBrush}"
+                           Text="Khung hình đóng băng gần nhất"/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <ui:EngineStatusBadge Margin="0,0,8,0"/>
+                <Button Content="Từ điển Offline..." Padding="10,5" Click="OpenDictionaryManagerButton_Click"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Vocabulary Coverage Bar + Legend -->
+        <Border Grid.Row="1" Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="CoverageSummaryText"
+                           FontSize="12" FontWeight="SemiBold"
+                           VerticalAlignment="Center"
+                           Text="Độ phủ từ vựng khung hình: --"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="#DCEEFF" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
+                        <TextBlock Text="Chưa biết" FontSize="11" Foreground="#1D4ED8"/>
+                    </Border>
+                    <Border Background="#FEF3C7" BorderBrush="#D97706" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
+                        <TextBlock Text="Đang học" FontSize="11" Foreground="#B45309"/>
+                    </Border>
+                    <Border Background="Transparent" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2">
+                        <TextBlock Text="Đã biết / Bỏ qua" FontSize="11" Foreground="{DynamicResource MutedBrush}"/>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Main Split: Frozen Frame + Tokenized Blocks (Left) | Word Inspector (Right) -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="3*"/>
+                <ColumnDefinition Width="2*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Left: Frozen Screenshot + Clickable Tokenized Blocks -->
+            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Margin="0,0,10,0">
+                <StackPanel>
+                    <Border x:Name="ScreenshotBorder"
+                            Visibility="Collapsed"
+                            Background="{DynamicResource SurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="6"
+                            Margin="0,0,0,10">
+                        <Image x:Name="FrozenFrameImage" MaxHeight="200" Stretch="Uniform"/>
+                    </Border>
+
+                    <TextBlock x:Name="EmptySnapshotText"
+                               Visibility="Collapsed"
+                               Text="Chưa có khung hình OCR nào được chụp gần đây. Hãy chạy dịch overlay ít nhất 1 lần rồi bấm Ctrl+Alt+H."
+                               FontSize="13" Foreground="{DynamicResource MutedBrush}"
+                               TextWrapping="Wrap" Margin="6,12"/>
+
+                    <StackPanel x:Name="BlocksContainer"/>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Right: Word Inspector Panel -->
+            <Border Grid.Column="1"
+                    Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="12">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock x:Name="SelectedWordHeader"
+                                   Text="Bấm vào một từ bên trái để tra từ điển offline"
+                                   FontSize="16" FontWeight="Bold" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="SelectedWordMeta"
+                                   FontSize="12" Foreground="{DynamicResource MutedBrush}"
+                                   Margin="0,2,0,10" TextWrapping="Wrap"/>
+
+                        <!-- Action buttons -->
+                        <WrapPanel x:Name="WordActionPanel" Visibility="Collapsed" Margin="0,0,0,12">
+                            <Button Content="Lưu từ (Đang học)" Padding="10,5" Margin="0,0,6,6" Click="SaveLearningButton_Click"/>
+                            <Button Content="Đã biết" Padding="10,5" Margin="0,0,6,6" Click="MarkKnownButton_Click"/>
+                            <Button Content="Bỏ qua" Padding="10,5" Margin="0,0,6,6" Click="MarkIgnoredButton_Click"/>
+                        </WrapPanel>
+
+                        <!-- Offline Dictionary Results -->
+                        <TextBlock Text="Nghĩa từ điển Offline (0 gọi mạng):" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4"/>
+                        <Border Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,0,0,10">
+                            <TextBlock x:Name="OfflineMeaningText" Text="Chưa chọn từ." TextWrapping="Wrap" FontSize="12"/>
+                        </Border>
+
+                        <!-- Kanji Breakdown (Japanese only) -->
+                        <StackPanel x:Name="KanjiSection" Visibility="Collapsed" Margin="0,0,0,10">
+                            <TextBlock Text="Phân tích Kanji (KANJIDIC2 offline):" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4"/>
+                            <Border Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="8">
+                                <TextBlock x:Name="KanjiBreakdownText" TextWrapping="Wrap" FontSize="12"/>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- Saved Context / Encounter Info -->
+                        <StackPanel x:Name="SavedContextSection" Visibility="Collapsed" Margin="0,0,0,10">
+                            <TextBlock Text="Ngữ cảnh đã lưu:" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4"/>
+                            <Border Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="8">
+                                <TextBlock x:Name="SavedContextText" TextWrapping="Wrap" FontSize="12"/>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- On-Demand AI Explanation (strictly user-triggered via ApiBudgetGuard) -->
+                        <StackPanel x:Name="AiExplainSection" Visibility="Collapsed">
+                            <Button x:Name="AskAiExplainButton"
+                                    Content="Hỏi AI giải thích theo ngữ cảnh (tốn token)"
+                                    HorizontalAlignment="Left"
+                                    Padding="10,5"
+                                    Margin="0,0,0,6"
+                                    Click="AskAiExplainButton_Click"/>
+                            <Border x:Name="AiExplanationBorder"
+                                    Visibility="Collapsed"
+                                    Background="#1A0066CC"
+                                    BorderBrush="{DynamicResource AccentBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="4"
+                                    Padding="8">
+                                <StackPanel>
+                                    <TextBlock x:Name="AiSourceBadgeText" FontSize="11" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,4"/>
+                                    <TextBlock x:Name="AiExplanationText" TextWrapping="Wrap" FontSize="12"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- Footer Status -->
+        <TextBlock x:Name="FooterStatusText"
+                   Grid.Row="3"
+                   Margin="0,8,0,0"
+                   FontSize="12"
+                   Foreground="{DynamicResource MutedBrush}"
+                   Text="Không gọi AI tự động khi mở chế độ Học. Bấm từ để tra offline tức thì."/>
+    </Grid>
+</Window>

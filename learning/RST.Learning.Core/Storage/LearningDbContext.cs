@@ -12,7 +12,7 @@ namespace RSTGameTranslation.Learning.Core.Storage;
 /// </summary>
 public sealed class LearningDbContext
 {
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
     private readonly string _connectionString;
 
     public string DatabasePath { get; }
@@ -159,11 +159,31 @@ public sealed class LearningDbContext
                 image_filename TEXT NOT NULL DEFAULT '',
                 story_profile_id INTEGER NULL,
                 notes TEXT NOT NULL DEFAULT '',
+                status INTEGER NOT NULL DEFAULT 1,
+                encounter_count INTEGER NOT NULL DEFAULT 1,
+                context_meaning TEXT NOT NULL DEFAULT '',
+                ai_explanation TEXT NOT NULL DEFAULT '',
+                ai_provider TEXT NOT NULL DEFAULT '',
+                rst_profile_name TEXT NOT NULL DEFAULT '',
                 created_at_utc TEXT NOT NULL,
+                updated_at_utc TEXT NOT NULL DEFAULT '',
                 FOREIGN KEY (story_profile_id) REFERENCES story_profiles(id) ON DELETE SET NULL
             );
 
-            CREATE INDEX IF NOT EXISTS idx_vocab_lang_lemma ON vocab_items(language_code, lemma);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_vocab_unique_lang_lemma ON vocab_items(language_code, lemma);
+
+            CREATE TABLE IF NOT EXISTS vocab_encounters (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                vocab_id INTEGER NOT NULL,
+                source_sentence TEXT NOT NULL,
+                translated_sentence TEXT NOT NULL DEFAULT '',
+                image_filename TEXT NOT NULL DEFAULT '',
+                rst_profile_name TEXT NOT NULL DEFAULT '',
+                captured_at_utc TEXT NOT NULL,
+                FOREIGN KEY (vocab_id) REFERENCES vocab_items(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_vocab_encounters_vocab ON vocab_encounters(vocab_id, id);
 
             CREATE TABLE IF NOT EXISTS cards (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -203,11 +223,18 @@ public sealed class LearningDbContext
             """;
         cmd.ExecuteNonQuery();
 
-        // Safe additive column migrations for v1 databases upgraded to v2
+        // Safe additive column migrations for v1/v2 databases upgraded to v3
         EnsureColumnExists(conn, tx, "story_profiles", "genre_preset", "TEXT NOT NULL DEFAULT ''");
         EnsureColumnExists(conn, tx, "story_profiles", "honorific_rules", "TEXT NOT NULL DEFAULT ''");
         EnsureColumnExists(conn, tx, "characters", "original_name", "TEXT NOT NULL DEFAULT ''");
         EnsureColumnExists(conn, tx, "characters", "age_group", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumnExists(conn, tx, "vocab_items", "status", "INTEGER NOT NULL DEFAULT 1");
+        EnsureColumnExists(conn, tx, "vocab_items", "encounter_count", "INTEGER NOT NULL DEFAULT 1");
+        EnsureColumnExists(conn, tx, "vocab_items", "context_meaning", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumnExists(conn, tx, "vocab_items", "ai_explanation", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumnExists(conn, tx, "vocab_items", "ai_provider", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumnExists(conn, tx, "vocab_items", "rst_profile_name", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumnExists(conn, tx, "vocab_items", "updated_at_utc", "TEXT NOT NULL DEFAULT ''");
 
         using var mark = conn.CreateCommand();
         mark.Transaction = tx;

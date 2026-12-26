@@ -7,10 +7,13 @@ using System.Linq;
 using System.Windows;
 using RSTGameTranslation.Learning.Core.Context;
 using RSTGameTranslation.Learning.Core.CostControl;
+using RSTGameTranslation.Learning.Core.Dictionary;
 using RSTGameTranslation.Learning.Core.Logging;
 using RSTGameTranslation.Learning.Core.Models;
 using RSTGameTranslation.Learning.Core.Security;
 using RSTGameTranslation.Learning.Core.Storage;
+using RSTGameTranslation.Learning.Core.Tokenization;
+using RSTGameTranslation.Learning.Core.Vocab;
 
 namespace RSTGameTranslation.Learning.Bridge;
 
@@ -43,6 +46,10 @@ public sealed class LearningBridge : IDisposable
     public ApiBudgetGuard BudgetGuard { get; }
     public StoryContextRepository StoryContext { get; }
     public RetranslationWorkflow Retranslation { get; }
+    public TokenizerRegistry Tokenizers { get; }
+    public OfflineDictionaryService Dictionary { get; }
+    public DictionaryImporter DictionaryImporter { get; }
+    public VocabRepository Vocab { get; }
     public string CurrentSessionId { get; } = DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss-") + Guid.NewGuid().ToString("N")[..6];
 
     /// <summary>
@@ -63,6 +70,10 @@ public sealed class LearningBridge : IDisposable
         BudgetGuard = new ApiBudgetGuard(Database);
         StoryContext = new StoryContextRepository(Database);
         Retranslation = new RetranslationWorkflow(StoryContext, BudgetGuard, Logger);
+        Tokenizers = new TokenizerRegistry();
+        Dictionary = new OfflineDictionaryService(Paths.DictionariesDirectory);
+        DictionaryImporter = new DictionaryImporter(Paths.DictionariesDirectory, Logger);
+        Vocab = new VocabRepository(Database);
 
         _engineStatus = new EngineStatusInfo(
             OcrEngine: "OneOCR",
