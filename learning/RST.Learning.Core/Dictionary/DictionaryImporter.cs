@@ -578,24 +578,171 @@ public sealed class DictionaryImporter
     }
 
     /// <summary>
-    /// User-initiated one-time download and import of a supported dictionary pack.
+    /// User-initiated one-time download, automatic extraction (.gz / .zip / .tar.xz),
+    /// and SQLite import of any supported dictionary pack (including FreeDict En-Vi .tar.xz).
     /// </summary>
-    public async Task<int> DownloadAndImportPackAsync(string packId, CancellationToken cancellationToken = default)
+    public async Task<int> DownloadAndImportPackAsync(
+        string packId,
+        IProgress<string>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         DictionaryPackInfo pack = DictionaryCatalog.TryGet(packId)
             ?? throw new ArgumentException($"Unknown dictionary pack: {packId}", nameof(packId));
 
-        using var response = await SharedHttpClient.GetAsync(pack.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        string tempDir = Path.Combine(Path.GetTempPath(), $"rst_dict_{pack.Id}_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
 
-        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        return pack.Id switch
+        try
         {
-            DictionaryCatalog.JmDictId => ImportJmDictXml(stream, isGzip: true),
-            DictionaryCatalog.KanjiDic2Id => ImportKanjiDic2Xml(stream, isGzip: true),
-            DictionaryCatalog.OpenEnglishWordNetId => ImportOpenEnglishWordNetXml(stream, isGzip: true),
-            _ => throw new NotSupportedException($"Direct download for '{pack.Id}' requires extracting archive or importing local TEI/TSV file.")
+            string urlPath = new Uri(pack.DownloadUrl).AbsolutePath;
+            string fileName = Path.GetFileName(urlPath);
+            if (string.IsNullOrWhiteSpace(fileName))
+                fileName = $"{pack.Id}.dat";
+
+            string downloadedFile = Path.Combine(tempDir, fileName);
+            progress?.Report($"Đang tải {pack.DisplayName} (~{pack.EstimatedDownloadMb:0.#} MB)...");
+
+            using (var response = await SharedHttpClient.GetAsync(pack.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken))
+            {
+                response.EnsureSuccessStatusCode();
+                await using Stream netStream = await response.Content.ReadAsStreamAsync(cancellationToken);
+                await using FileStream fs = File.Create(downloadedFile);
+                await netStream.CopyToAsync(fs, cancellationToken);
+            }
+
+            progress?.Report($"Đang giải nén & nạp SQLite: {pack.DisplayName}...");
+            return await Task.Run(() => ImportLocalFileOrArchive(pack.Id, downloadedFile, cancellationToken), cancellationToken);
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>
+    /// Imports a local dictionary file or archive (.xml, .tei, .tsv, .txt, .gz, .zip, .tar.xz, .tar.gz)
+    /// into the target offline SQLite database.
+    /// </summary>
+    public int ImportLocalFileOrArchive(string packId, string filePath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            throw new FileNotFoundException("Không tìm thấy file từ điển.", filePath);
+
+        string lower = filePath.ToLowerInvariant();
+        if (lower.EndsWith(".tar.xz", StringComparison.Ordinal) ||
+            lower.EndsWith(".tar.gz", StringComparison.Ordinal) ||
+            lower.EndsWith(".tgz", StringComparison.Ordinal) ||
+            lower.EndsWith(".txz", StringComparison.Ordinal) ||
+            lower.EndsWith(".zip", StringComparison.Ordinal))
+        {
+            string extractDir = Path.Combine(Path.GetTempPath(), $"rst_dict_ext_{Guid.NewGuid():N}");
+            Directory.CreateDirectory(extractDir);
+            try
+            {
+                if (lower.EndsWith(".zip", StringComparison.Ordinal))
+                {
+                    System.IO.Compression.ZipFile.ExtractToDirectory(filePath, extractDir, overwriteFiles: true);
+                }
+                else
+                {
+                    ExtractTarArchiveWithSystemTar(filePath, extractDir);
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                string? payloadFile = FindExtractedDictionaryFile(extractDir);
+                if (payloadFile == null)
+                    throw new InvalidDataException("Không tìm thấy file dữ liệu từ điển (.tei / .xml / .tsv) sau khi giải nén.");
+
+                return ImportSingleDataFile(packId, payloadFile);
+            }
+            finally
+            {
+                try
+                {
+                    if (Directory.Exists(extractDir))
+                        Directory.Delete(extractDir, recursive: true);
+                }
+                catch { }
+            }
+        }
+
+        return ImportSingleDataFile(packId, filePath);
+    }
+
+    private int ImportSingleDataFile(string packId, string filePath)
+    {
+        using var fs = File.OpenRead(filePath);
+        bool isGz = filePath.EndsWith(".gz", StringComparison.OrdinalIgnoreCase);
+        bool isTsv = filePath.EndsWith(".tsv", StringComparison.OrdinalIgnoreCase) ||
+                     filePath.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
+
+        return packId switch
+        {
+            DictionaryCatalog.JmDictId => ImportJmDictXml(fs, isGzip: isGz),
+            DictionaryCatalog.KanjiDic2Id => ImportKanjiDic2Xml(fs, isGzip: isGz),
+            DictionaryCatalog.OpenEnglishWordNetId => isTsv
+                ? ImportWordNetTsv(fs)
+                : ImportOpenEnglishWordNetXml(fs, isGzip: isGz),
+            DictionaryCatalog.FreeDictEnViId => isTsv
+                ? ImportEnViTsv(fs)
+                : ImportEnViTeiXml(fs),
+            _ => throw new ArgumentException($"Unsupported dictionary pack: {packId}", nameof(packId))
         };
+    }
+
+    private static void ExtractTarArchiveWithSystemTar(string archivePath, string destDir)
+    {
+        string tarExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tar.exe");
+        if (!File.Exists(tarExe))
+            tarExe = "tar";
+
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = tarExe,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true
+        };
+        psi.ArgumentList.Add("-xf");
+        psi.ArgumentList.Add(archivePath);
+        psi.ArgumentList.Add("-C");
+        psi.ArgumentList.Add(destDir);
+
+        using var proc = System.Diagnostics.Process.Start(psi)
+            ?? throw new InvalidOperationException("Không khởi chạy được công cụ giải nén tar.exe của Windows.");
+        string stderr = proc.StandardError.ReadToEnd();
+        proc.WaitForExit(120_000);
+
+        if (proc.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"Giải nén thất bại (tar exit {proc.ExitCode}): {stderr.Trim()}");
+        }
+    }
+
+    private static string? FindExtractedDictionaryFile(string rootDir)
+    {
+        string[] preferredExts = { ".tei", ".xml", ".tsv", ".txt" };
+        var files = Directory.EnumerateFiles(rootDir, "*", SearchOption.AllDirectories).ToList();
+        foreach (string ext in preferredExts)
+        {
+            // Prefer largest file matching extension (avoids tiny README.txt / COPYING.txt)
+            var match = files
+                .Where(f => f.EndsWith(ext, StringComparison.OrdinalIgnoreCase) &&
+                            !Path.GetFileName(f).StartsWith("README", StringComparison.OrdinalIgnoreCase) &&
+                            !Path.GetFileName(f).StartsWith("COPYING", StringComparison.OrdinalIgnoreCase) &&
+                            !Path.GetFileName(f).StartsWith("LICENSE", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(f => new FileInfo(f).Length)
+                .FirstOrDefault();
+            if (match != null)
+                return match;
+        }
+        return null;
     }
 
     private static SqliteConnection OpenWriteConnection(string dbPath)

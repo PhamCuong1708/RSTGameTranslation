@@ -353,20 +353,33 @@ public static class SpeechBubbleGrouper
 
     private static bool IsTrueChapterTitle(SpeechBubble bubble, double minDialogueY, double dialogueH)
     {
-        // A true chapter/panel title sits near the top of the selection AND has >= 2 distinct words
-        // (e.g. "DISCOUNT NIPPLES"), not a single SFX word or repeated SFX like "WIPE WIPE".
+        // A true chapter/panel title sits at or above the top of dialogue bubbles (outside the dialogue flow).
+        // Supports BOTH multi-word titles ("DISCOUNT NIPPLES") AND single-word chapter titles ("PRESIDENT")
+        // when strictly above the dialogue and not an exclamation SFX ("BAM!").
         if (bubble.Bounds.Y > minDialogueY + dialogueH * 0.5)
             return false;
 
-        string[] words = bubble.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (words.Length < 2)
+        string trimmed = bubble.Text.Trim();
+        if (trimmed.EndsWith("!", StringComparison.Ordinal) || trimmed.EndsWith("~", StringComparison.Ordinal))
             return false;
 
-        var distinctWords = words
-            .Select(w => w.TrimEnd('!', '~', '.'))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Count();
-        return distinctWords >= 2;
+        string[] words = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0)
+            return false;
+
+        // Multi-word non-repeated banner at top (e.g. "DISCOUNT NIPPLES")
+        if (words.Length >= 2)
+        {
+            var distinctWords = words
+                .Select(w => w.TrimEnd('!', '~', '.'))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Count();
+            return distinctWords >= 2;
+        }
+
+        // Single-word oversized header strictly above dialogue (e.g. "PRESIDENT", "PROLOGUE", "EPILOGUE")
+        return bubble.Bounds.Y + bubble.Bounds.Height <= minDialogueY + dialogueH * 0.35
+               && words[0].Length >= 4;
     }
 
     private static bool IsAttachedToDialogueColumn(OcrLineBox candidate, List<OcrLineBox> normalLines, double dialogueH)
@@ -541,7 +554,69 @@ public static class SpeechBubbleGrouper
             }
         }
 
-        return NormalizeIntraLineHyphens(sb.ToString(), isKnownWord, ref hasSuspiciousSplit);
+        string cleaned = NormalizeIntraLineHyphens(sb.ToString(), isKnownWord, ref hasSuspiciousSplit);
+        return NormalizeComicOcrText(cleaned, isKnownWord);
+    }
+
+    private static readonly Regex ComicWordRegex = new(@"\b[A-Za-z]{2,}\b", RegexOptions.Compiled);
+    private static readonly HashSet<string> CommonGluedPrefixes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "NO", "SO", "DO", "GO", "TO", "IN", "ON", "IF", "OR", "AS", "AT", "BY", "OF", "UP",
+        "WE", "HE", "ME", "MY", "AM", "IS", "BE", "BUT", "AND", "NOT", "FOR", "NOW", "HOW", "WHY", "YES", "YET", "DID", "CAN", "WAS"
+    };
+
+    /// <summary>
+    /// Normalizes OCR glitches inside predominantly ALL-CAPS comic dialogue:
+    /// 1) Fixes stray mixed-case OCR noise like "sO" -> "SO", "YOu" -> "YOU" (preserves intentional Title Case like "Iyaa~", "Paisen").
+    /// 2) Splits common glued tokens like "NOI" -> "NO I" when the glued token is not a valid dictionary word
+    ///    and both split parts are common English words.
+    /// </summary>
+    public static string NormalizeComicOcrText(string text, Func<string, bool>? isKnownWord = null)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return string.Empty;
+
+        var wordMatches = ComicWordRegex.Matches(text);
+        if (wordMatches.Count == 0)
+            return text;
+
+        int allCapsCount = 0;
+        foreach (Match m in wordMatches)
+        {
+            if (m.Value.All(char.IsUpper))
+                allCapsCount++;
+        }
+
+        bool isPredominantlyAllCaps = allCapsCount * 2 >= wordMatches.Count;
+
+        return ComicWordRegex.Replace(text, m =>
+        {
+            string w = m.Value;
+
+            // 1) Fix OCR case glitch in ALL-CAPS bubbles: e.g. "sO" -> "SO", "YOu" -> "YOU", "iT" -> "IT"
+            if (isPredominantlyAllCaps && w.Any(char.IsUpper) && w.Any(char.IsLower))
+            {
+                bool startsLowerHasUpper = char.IsLower(w[0]) && w.Any(char.IsUpper);
+                bool hasMultipleUppers = w.Count(char.IsUpper) >= 2;
+                if (startsLowerHasUpper || hasMultipleUppers)
+                {
+                    w = w.ToUpperInvariant();
+                }
+            }
+
+            // 2) Split glued OCR tokens where thin "I" merges with preceding word: "NOI" -> "NO I", "SOI" -> "SO I", "BUTI" -> "BUT I"
+            if (w.Length >= 3 && w.Length <= 5 && w.All(char.IsUpper) && w[^1] == 'I')
+            {
+                string prefix = w[..^1];
+                bool isAlreadyValidWord = isKnownWord != null && isKnownWord(w);
+                if (!isAlreadyValidWord && CommonGluedPrefixes.Contains(prefix))
+                {
+                    return $"{prefix} I";
+                }
+            }
+
+            return w;
+        });
     }
 
     private static bool IsValidHyphenJoin(string candidate, Func<string, bool>? isKnownWord)
@@ -956,16 +1031,22 @@ public static class SpeechBubbleGrouper
             var leftCol = new List<OcrLineBox>();
             var rightCol = new List<OcrLineBox>();
 
-            var nonBridges = list.Where(l => !(l.Left < splitX - refH * 0.45 && l.Right > splitX + refH * 0.45)).ToList();
-            double minSubY = nonBridges.Count > 0 ? nonBridges.Min(l => l.Top) : double.MinValue;
+            // Assign lines strictly to Left or Right sub-column by CenterX vs splitX.
+            // NEVER dump a middle-Y line into bottomBridge just because its edge slightly crosses splitX!
+            var clearlySideLines = list.Where(l => l.Right <= splitX + refH * 0.35 || l.Left >= splitX - refH * 0.35).ToList();
+            double minSubY = clearlySideLines.Count > 0 ? clearlySideLines.Min(l => l.Top) : double.MinValue;
+            double maxSubBottom = clearlySideLines.Count > 0 ? clearlySideLines.Max(l => l.Bottom) : double.MaxValue;
 
             foreach (var l in list)
             {
-                bool straddles = l.Left < splitX - refH * 0.45 && l.Right > splitX + refH * 0.45;
-                if (straddles)
+                bool wideStraddle = l.Left < splitX - refH * 0.45 && l.Right > splitX + refH * 0.45;
+                if (wideStraddle && l.Bottom <= minSubY + 2)
                 {
-                    if (l.Top <= minSubY) topBridge.Add(l);
-                    else bottomBridge.Add(l);
+                    topBridge.Add(l);
+                }
+                else if (wideStraddle && l.Top >= maxSubBottom - 2)
+                {
+                    bottomBridge.Add(l);
                 }
                 else if (l.CenterX < splitX)
                 {

@@ -533,11 +533,12 @@ public partial class RegionTranslationPopupWindow : Window
         });
 
         string meaningText;
-        if (_selectedLookup == null || !_selectedLookup.IsDictionaryInstalled)
+        bool dictNotInstalled = _selectedLookup == null || !_selectedLookup.IsDictionaryInstalled;
+        if (dictNotInstalled)
         {
-            meaningText = "Chưa cài từ điển offline (mở Ctrl+Alt+H → Từ điển Offline để nạp 1 lần).";
+            meaningText = "Chưa cài từ điển offline.";
         }
-        else if (_selectedLookup.Entries.Count == 0)
+        else if (_selectedLookup!.Entries.Count == 0)
         {
             meaningText = $"Không tìm thấy '{token.Lemma}' trong từ điển offline.";
         }
@@ -557,8 +558,22 @@ public partial class RegionTranslationPopupWindow : Window
             Margin = new Thickness(0, 0, 0, 7)
         });
 
-        // Action row: TTS + Known + Ignore (+ Undo if saved this session even after toast hides)
+        // Action row: Install Dict (if missing) + TTS + Known + Ignore (+ Undo if saved this session)
         var actions = new WrapPanel();
+
+        if (dictNotInstalled)
+        {
+            var installDictBtn = new System.Windows.Controls.Button
+            {
+                Content = "Cài từ điển offline",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 6, 4)
+            };
+            installDictBtn.Click += (_, _) => OpenDictionaryManagerFromPopup();
+            actions.Children.Add(installDictBtn);
+        }
 
         var speakBtn = new System.Windows.Controls.Button
         {
@@ -879,6 +894,25 @@ public partial class RegionTranslationPopupWindow : Window
         {
             RetranslateButton.IsEnabled = true;
             RetranslateButton.Content = "Dịch lại theo cách gom mới (1 request)";
+            _suppressDeactivateClose = false;
+        }
+    }
+
+    private void OpenDictionaryManagerFromPopup()
+    {
+        _suppressDeactivateClose = true;
+        try
+        {
+            var win = new DictionaryManagerWindow { Owner = this };
+            win.ShowDialog();
+            if (_selectedToken != null)
+            {
+                _selectedLookup = LearningBridge.Instance.Dictionary.Lookup(_languageCode, _selectedToken.Lemma, _selectedToken.Surface);
+                RebuildBubbleCards();
+            }
+        }
+        finally
+        {
             _suppressDeactivateClose = false;
         }
     }

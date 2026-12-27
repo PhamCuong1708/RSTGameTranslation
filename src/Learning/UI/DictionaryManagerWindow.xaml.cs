@@ -1,8 +1,8 @@
 using System;
-using System.IO;
+using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
-using Microsoft.Win32;
 using RSTGameTranslation.Learning.Bridge;
 using RSTGameTranslation.Learning.Core.Dictionary;
 using MessageBox = System.Windows.MessageBox;
@@ -37,6 +37,88 @@ public partial class DictionaryManagerWindow : Window
             s.Pack.AttributionText)).ToList();
     }
 
+    private void SetBusy(bool busy)
+    {
+        DownloadAllButton.IsEnabled = !busy;
+        DownloadPackButton.IsEnabled = !busy;
+        ImportLocalFileButton.IsEnabled = !busy;
+        InstallProgressBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void DownloadAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        var statuses = LearningBridge.Instance.Dictionary.GetInstalledPackStatuses();
+        var pending = statuses.Where(s => !s.IsInstalled).Select(s => s.Pack).ToList();
+        if (pending.Count == 0)
+        {
+            pending = DictionaryCatalog.AllPacks.ToList();
+        }
+
+        double totalDownloadMb = pending.Sum(p => p.EstimatedDownloadMb);
+        double totalDiskMb = pending.Sum(p => p.EstimatedDiskMb);
+        string packList = string.Join("\n", pending.Select(p => $"• {p.DisplayName} (~{p.EstimatedDownloadMb:0.#} MB, {p.LicenseName})"));
+
+        var confirm = MessageBox.Show(
+            $"Xác nhận tải, tự giải nén và nạp {pending.Count} gói từ điển offline:\n\n" +
+            $"{packList}\n\n" +
+            $"Tổng dung lượng tải: ~{totalDownloadMb:0.#} MB (trên đĩa: ~{totalDiskMb:0.#} MB).\n" +
+            "Chỉ tải 1 lần, lưu cục bộ tại %AppData%, tra cứu hoàn toàn offline ngay sau khi nạp xong.",
+            "Cài đặt Từ điển Offline",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+            return;
+
+        SetBusy(true);
+        InstallProgressBar.IsIndeterminate = false;
+        InstallProgressBar.Value = 0;
+
+        int succeeded = 0;
+        var failed = new List<string>();
+
+        try
+        {
+            for (int i = 0; i < pending.Count; i++)
+            {
+                var pack = pending[i];
+                int stepIdx = i + 1;
+                InstallProgressBar.Value = (i * 100.0) / pending.Count;
+                var progress = new Progress<string>(msg => StatusText.Text = $"[{stepIdx}/{pending.Count}] {msg}");
+
+                try
+                {
+                    int imported = await LearningBridge.Instance.DictionaryImporter.DownloadAndImportPackAsync(pack.Id, progress);
+                    succeeded++;
+                    RefreshPacks();
+                    StatusText.Text = $"[{stepIdx}/{pending.Count}] Đã nạp {imported:N0} mục cho {pack.DisplayName}.";
+                }
+                catch (Exception ex)
+                {
+                    LearningBridge.Instance.Logger.Error("dict_download_failed", ex.GetType().Name, engine: pack.Id);
+                    failed.Add($"{pack.DisplayName}: {ex.Message}");
+                    StatusText.Text = $"[{stepIdx}/{pending.Count}] Lỗi {pack.DisplayName}: {ex.Message}";
+                }
+            }
+
+            InstallProgressBar.Value = 100;
+            RefreshPacks();
+
+            if (failed.Count == 0)
+            {
+                StatusText.Text = $"Hoàn tất! Đã cài xong {succeeded}/{pending.Count} gói từ điển offline — dùng ngay không cần khởi động lại app.";
+            }
+            else
+            {
+                StatusText.Text = $"Xong {succeeded}/{pending.Count} gói. Lỗi {failed.Count} gói (có thể bấm lại để thử lại): " + string.Join(" | ", failed);
+            }
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
     private async void DownloadPackButton_Click(object sender, RoutedEventArgs e)
     {
         if (PacksDataGrid.SelectedItem is not PackRow row)
@@ -46,19 +128,8 @@ public partial class DictionaryManagerWindow : Window
         }
 
         var pack = row.Pack;
-        if (pack.Id == DictionaryCatalog.FreeDictEnViId)
-        {
-            MessageBox.Show(
-                $"Gói '{pack.DisplayName}' (~{pack.EstimatedDownloadMb:0.#} MB, {pack.LicenseName}) dùng định dạng nén .tar.xz hoặc TSV/TEI XML.\n\n" +
-                $"Vui lòng tải từ:\n{pack.DownloadUrl}\n\nGiải nén rồi bấm 'Nhập từ file cục bộ (XML / .gz / TSV)...' để nạp vào SQLite offline.",
-                "Hướng dẫn nạp gói Anh–Việt",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
-            return;
-        }
-
         var confirm = MessageBox.Show(
-            $"Xác nhận tải và nạp gói từ điển offline:\n\n" +
+            $"Xác nhận tải, tự giải nén và nạp gói từ điển offline:\n\n" +
             $"• Gói: {pack.DisplayName}\n" +
             $"• Dung lượng tải: ~{pack.EstimatedDownloadMb:0.#} MB (sau khi nạp SQLite: ~{pack.EstimatedDiskMb:0.#} MB)\n" +
             $"• Nguồn: {pack.DownloadUrl}\n" +
@@ -72,29 +143,29 @@ public partial class DictionaryManagerWindow : Window
         if (confirm != MessageBoxResult.Yes)
             return;
 
-        DownloadPackButton.IsEnabled = false;
-        ImportLocalFileButton.IsEnabled = false;
-        StatusText.Text = $"Đang tải và nạp '{pack.DisplayName}' (~{pack.EstimatedDownloadMb:0.#} MB)...";
+        SetBusy(true);
+        InstallProgressBar.IsIndeterminate = true;
+        var progress = new Progress<string>(msg => StatusText.Text = msg);
 
         try
         {
-            int imported = await LearningBridge.Instance.DictionaryImporter.DownloadAndImportPackAsync(pack.Id);
+            int imported = await LearningBridge.Instance.DictionaryImporter.DownloadAndImportPackAsync(pack.Id, progress);
             RefreshPacks();
-            StatusText.Text = $"Hoàn tất! Đã nạp {imported:N0} mục cho '{pack.DisplayName}'.";
+            StatusText.Text = $"Hoàn tất! Đã nạp {imported:N0} mục cho '{pack.DisplayName}' — tra cứu offline ngay lập tức.";
         }
         catch (Exception ex)
         {
             LearningBridge.Instance.Logger.Error("dict_download_failed", ex.GetType().Name, engine: pack.Id);
-            StatusText.Text = $"Lỗi tải/nạp gói '{pack.DisplayName}': {ex.Message}";
+            StatusText.Text = $"Lỗi tải/nạp '{pack.DisplayName}' (kiểm tra mạng rồi bấm thử lại): {ex.Message}";
         }
         finally
         {
-            DownloadPackButton.IsEnabled = true;
-            ImportLocalFileButton.IsEnabled = true;
+            InstallProgressBar.IsIndeterminate = false;
+            SetBusy(false);
         }
     }
 
-    private void ImportLocalFileButton_Click(object sender, RoutedEventArgs e)
+    private async void ImportLocalFileButton_Click(object sender, RoutedEventArgs e)
     {
         if (PacksDataGrid.SelectedItem is not PackRow row)
         {
@@ -105,33 +176,20 @@ public partial class DictionaryManagerWindow : Window
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
             Title = $"Chọn file từ điển cho {row.DisplayName}",
-            Filter = "Dictionary files (*.xml;*.gz;*.tei;*.tsv;*.txt)|*.xml;*.gz;*.tei;*.tsv;*.txt|All files (*.*)|*.*"
+            Filter = "Dictionary files (*.xml;*.gz;*.tar.xz;*.zip;*.tei;*.tsv;*.txt)|*.xml;*.gz;*.tar.xz;*.zip;*.tei;*.tsv;*.txt|All files (*.*)|*.*"
         };
 
         if (dlg.ShowDialog(this) != true)
             return;
 
+        SetBusy(true);
+        InstallProgressBar.IsIndeterminate = true;
+        StatusText.Text = $"Đang giải nén & nạp file cục bộ cho '{row.DisplayName}'...";
+
         try
         {
-            using var fs = File.OpenRead(dlg.FileName);
-            bool isGz = dlg.FileName.EndsWith(".gz", StringComparison.OrdinalIgnoreCase);
-            bool isTsv = dlg.FileName.EndsWith(".tsv", StringComparison.OrdinalIgnoreCase) ||
-                         dlg.FileName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
-
-            var importer = LearningBridge.Instance.DictionaryImporter;
-            int imported = row.Pack.Id switch
-            {
-                DictionaryCatalog.JmDictId => importer.ImportJmDictXml(fs, isGzip: isGz),
-                DictionaryCatalog.KanjiDic2Id => importer.ImportKanjiDic2Xml(fs, isGzip: isGz),
-                DictionaryCatalog.OpenEnglishWordNetId => isTsv
-                    ? importer.ImportWordNetTsv(fs)
-                    : importer.ImportOpenEnglishWordNetXml(fs, isGzip: isGz),
-                DictionaryCatalog.FreeDictEnViId => isTsv
-                    ? importer.ImportEnViTsv(fs)
-                    : importer.ImportEnViTeiXml(fs),
-                _ => 0
-            };
-
+            int imported = await Task.Run(() =>
+                LearningBridge.Instance.DictionaryImporter.ImportLocalFileOrArchive(row.Pack.Id, dlg.FileName));
             RefreshPacks();
             StatusText.Text = $"Đã nạp {imported:N0} mục từ file cục bộ cho '{row.DisplayName}'.";
         }
@@ -139,6 +197,11 @@ public partial class DictionaryManagerWindow : Window
         {
             LearningBridge.Instance.Logger.Error("dict_import_local_failed", ex.GetType().Name, engine: row.Pack.Id);
             StatusText.Text = $"Lỗi nhập file: {ex.Message}";
+        }
+        finally
+        {
+            InstallProgressBar.IsIndeterminate = false;
+            SetBusy(false);
         }
     }
 

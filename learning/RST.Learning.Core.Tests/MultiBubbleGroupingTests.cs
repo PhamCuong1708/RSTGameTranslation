@@ -553,6 +553,110 @@ public sealed class MultiBubbleGroupingTests : IDisposable
         Assert.Equal(VocabStatus.Known, knownClick.Item.Status);
     }
 
+    [Fact]
+    public void Regression_PresidentPanel_ClassifiesTitle_OrdersTwoColumnBubbleWithoutTail_AndFixesOcrCasingAndNoi()
+    {
+        // Panel layout:
+        // - Top single-word chapter title "PRESIDENT" (H=34, strictly above dialogue)
+        // - Bubble [1] (Right): "sO YOu" / "DIDN'T HATE IT?"
+        // - Bubble [2] (Left): 2-column bubble where "LIKE I DIDN'T" slightly overhangs splitX and "BETTER" sits between TAKE & CARE:
+        //     Right sub-column: "NOI DIDN'T" / "HATE IT..." / "IT'S NOT" / "LIKE I DIDN'T" / "LIKE IT OR" / "ANYTHING..."
+        //     Left sub-column:  "...BUT PLEASE" / "TAKE" / "BETTER" / "CARE OF YOUR" / "CHASTITY!"
+        var lines = new List<OcrLineBox>
+        {
+            // Chapter title strictly above dialogue
+            new("PRESIDENT", 180, 10, 220, 34),
+
+            // Bubble [1] (Right, X ~ 420..560)
+            new("sO YOu", 435, 70, 95, 16),
+            new("DIDN'T HATE IT?", 420, 92, 138, 16),
+
+            // Bubble [2] (Left, X ~ 20..300) — two parallel sub-columns separated around X=158
+            // Right sub-column (CenterX ~ 230)
+            new("NOI DIDN'T", 172, 72, 110, 16),
+            new("HATE IT...", 180, 92, 95, 16),
+            new("IT'S NOT", 185, 112, 85, 16),
+            new("LIKE I DIDN'T", 150, 132, 145, 16), // slightly overhangs splitX=158 on left edge, CenterX=222.5 -> MUST stay in right sub-column!
+            new("LIKE IT OR", 178, 152, 100, 16),
+            new("ANYTHING...", 175, 172, 110, 16),
+
+            // Left sub-column (CenterX ~ 88)
+            new("...BUT PLEASE", 25, 76, 125, 16),
+            new("TAKE", 62, 96, 52, 16),
+            new("BETTER", 48, 116, 116, 16),        // slightly wide, CenterX=106 < 158 -> MUST stay between TAKE and CARE!
+            new("CARE OF YOUR", 22, 136, 128, 16),
+            new("CHASTITY!", 42, 156, 95, 16),
+        };
+
+        var rtl = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.Auto, "en");
+        Assert.Equal(3, rtl.Count);
+
+        // Title "PRESIDENT" FIRST, unnumbered (Index = 0), TitleOrSfx (NOT Sfx!)
+        Assert.Equal(BubbleKind.TitleOrSfx, rtl[0].Kind);
+        Assert.Equal(0, rtl[0].Index);
+        Assert.Equal("PRESIDENT", rtl[0].Text);
+
+        // [1] Right bubble: OCR casing glitch "sO YOu" normalized to "SO YOU"
+        Assert.Equal(BubbleKind.Dialogue, rtl[1].Kind);
+        Assert.Equal(1, rtl[1].Index);
+        Assert.Equal("SO YOU DIDN'T HATE IT?", rtl[1].Text);
+
+        // [2] Left 2-column bubble: Right sub-column completely BEFORE Left sub-column,
+        // "NOI" -> "NO I", "TAKE BETTER CARE", ends cleanly with "CHASTITY!" (NO stray "BETTER LIKE I DIDN'T" tail!)
+        Assert.Equal(BubbleKind.Dialogue, rtl[2].Kind);
+        Assert.Equal(2, rtl[2].Index);
+        Assert.Equal(
+            "NO I DIDN'T HATE IT... IT'S NOT LIKE I DIDN'T LIKE IT OR ANYTHING... ...BUT PLEASE TAKE BETTER CARE OF YOUR CHASTITY!",
+            rtl[2].Text);
+        Assert.EndsWith("CHASTITY!", rtl[2].Text);
+        Assert.DoesNotContain("BETTER LIKE I DIDN'T", rtl[2].Text);
+
+        // Token check: "NOI" is split into "NO" + "I"
+        var tokenizer = new EnglishRuleTokenizer();
+        var tokens2 = tokenizer.Tokenize(rtl[2].Text).Where(t => t.IsContentWord).Select(t => t.Surface).ToList();
+        Assert.Equal("NO", tokens2[0]);
+        Assert.Equal("I", tokens2[1]);
+        Assert.DoesNotContain("NOI", tokens2);
+    }
+
+    [Fact]
+    public void DictionaryImporter_AutoExtractsZipArchive_AndLookupWorksImmediatelyWithoutRestart()
+    {
+        string dictsDir = Path.Combine(_tempDir, "dicts_zip_test");
+        Directory.CreateDirectory(dictsDir);
+
+        string teiXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <TEI>
+              <text><body>
+                <entry>
+                  <form><orth>president</orth></form>
+                  <sense><cit type="trans"><quote>hội trưởng, chủ tịch</quote></cit></sense>
+                </entry>
+              </body></text>
+            </TEI>
+            """;
+
+        string zipPath = Path.Combine(_tempDir, "freedict-test.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var entry = zip.CreateEntry("eng-vie/eng-vie.tei");
+            using var writer = new StreamWriter(entry.Open());
+            writer.Write(teiXml);
+        }
+
+        var importer = new Dictionary.DictionaryImporter(dictsDir);
+        int count = importer.ImportLocalFileOrArchive(Dictionary.DictionaryCatalog.FreeDictEnViId, zipPath);
+        Assert.Equal(1, count);
+
+        // OfflineDictionaryService immediately sees the imported word with zero restart
+        var lookupSvc = new Dictionary.OfflineDictionaryService(dictsDir);
+        var result = lookupSvc.Lookup("en", "president", "PRESIDENT");
+        Assert.True(result.IsDictionaryInstalled);
+        Assert.NotEmpty(result.Entries);
+        Assert.Contains("hội trưởng", result.Entries[0].MeaningPrimary);
+    }
+
     public void Dispose()
     {
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();

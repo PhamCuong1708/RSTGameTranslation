@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Quản lý Từ điển Offline — RST Learning"
-        Width="780"
-        Height="520"
+        Width="800"
+        Height="540"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource BgBrush}"
         Foreground="{DynamicResource TextBrush}">
@@ -17,8 +17,8 @@
         <StackPanel Grid.Row="0" Margin="0,0,0,10">
             <TextBlock Text="Từ điển Offline (lưu cục bộ tại %AppData%\RSTGameTranslation\learning\dicts\)"
                        FontSize="15" FontWeight="Bold"/>
-            <TextBlock Text="Tra cứu hoàn toàn offline, không gọi mạng khi tra. Chỉ tải hoặc nhập file khi bạn chủ động bấm nút bên dưới."
-                       FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0"/>
+            <TextBlock Text="Tra cứu hoàn toàn offline, không gọi mạng khi tra. Bấm 1 chạm để tự tải, tự giải nén (.tar.xz/.gz/.zip) và nạp vào SQLite."
+                       FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
         </StackPanel>
 
         <DataGrid x:Name="PacksDataGrid"
@@ -29,7 +29,7 @@
                   Margin="0,0,0,10">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="Gói từ điển" Binding="{Binding DisplayName}" Width="210"/>
-                <DataGridTextColumn Header="Trạng thái" Binding="{Binding StatusText}" Width="120"/>
+                <DataGridTextColumn Header="Trạng thái" Binding="{Binding StatusText}" Width="125"/>
                 <DataGridTextColumn Header="Dung lượng tải / đĩa" Binding="{Binding SizeText}" Width="140"/>
                 <DataGridTextColumn Header="Giấy phép" Binding="{Binding LicenseName}" Width="120"/>
                 <DataGridTextColumn Header="Nguồn &amp; Ghi công (Attribution)" Binding="{Binding AttributionText}" Width="*"/>
@@ -40,13 +40,16 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
-            <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-                <Button x:Name="DownloadPackButton" Content="Tải &amp; Nạp gói đang chọn" Padding="12,5" Margin="0,0,8,0" Click="DownloadPackButton_Click"/>
-                <Button x:Name="ImportLocalFileButton" Content="Nhập từ file cục bộ (XML / .gz / TSV)..." Padding="12,5" Margin="0,0,8,0" Click="ImportLocalFileButton_Click"/>
-                <Button Content="Làm mới" Padding="10,5" Click="RefreshButton_Click"/>
-            </StackPanel>
-            <TextBlock x:Name="StatusText" Grid.Row="1" FontSize="12" Foreground="{DynamicResource MutedBrush}" Text="Sẵn sàng." TextWrapping="Wrap"/>
+            <WrapPanel Grid.Row="0" Margin="0,0,0,8">
+                <Button x:Name="DownloadAllButton" Content="Tải &amp; nạp tất cả (4 gói, ~32 MB)" FontWeight="SemiBold" Padding="14,6" Margin="0,0,8,4" Click="DownloadAllButton_Click"/>
+                <Button x:Name="DownloadPackButton" Content="Tải &amp; nạp gói đang chọn" Padding="12,6" Margin="0,0,8,4" Click="DownloadPackButton_Click"/>
+                <Button x:Name="ImportLocalFileButton" Content="Nhập từ file cục bộ..." Padding="10,6" Margin="0,0,8,4" Click="ImportLocalFileButton_Click"/>
+                <Button Content="Làm mới" Padding="10,6" Margin="0,0,0,4" Click="RefreshButton_Click"/>
+            </WrapPanel>
+            <ProgressBar x:Name="InstallProgressBar" Grid.Row="1" Height="6" Margin="0,0,0,6" Visibility="Collapsed" Minimum="0" Maximum="100"/>
+            <TextBlock x:Name="StatusText" Grid.Row="2" FontSize="12" Foreground="{DynamicResource MutedBrush}" Text="Sẵn sàng." TextWrapping="Wrap"/>
         </Grid>
     </Grid>
 </Window>
