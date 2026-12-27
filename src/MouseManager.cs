@@ -40,16 +40,27 @@ namespace RSTGameTranslation
         // Constants for mouse hook
         private const int WH_MOUSE_LL = 14;
         private const int WM_MOUSEMOVE = 0x0200;
-        
+        private const int WM_MBUTTONDOWN = 0x0207;
+        private const int WM_MBUTTONUP = 0x0208;
+
         // Delegate for the hook procedure
         private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
-        
+
         // For storing the hook procedure instance
         private LowLevelMouseProc? _mouseProc;
         private IntPtr _mouseHookHandle = IntPtr.Zero;
-        
+        private bool _swallowNextMiddleUp;
+        private long _lastMiddleTriggerTick;
+
         // Configuration
         private bool _forceMouseCursorToAlwaysBeVisibleSystemWide = true;
+        public bool EnableMiddleButtonRegionTrigger { get; set; } = true;
+
+        /// <summary>
+        /// Fired globally when the user clicks the middle mouse button to start drag-select translation.
+        /// Consumers MUST dispatch UI work asynchronously so the low-level mouse hook never blocks.
+        /// </summary>
+        public event EventHandler? MiddleButtonRegionTriggerRequested;
         
         // Singleton pattern
         public static MouseManager Instance 
@@ -79,11 +90,9 @@ namespace RSTGameTranslation
         // Initialize and apply settings
         public void Initialize()
         {
-            if (_forceMouseCursorToAlwaysBeVisibleSystemWide)
+            if (_mouseHookHandle == IntPtr.Zero)
             {
-                // Install a system-wide mouse hook to enforce cursor visibility
                 InstallMouseHook();
-                Console.WriteLine("Force cursor visibility enabled - using system-wide hook");
             }
         }
         
@@ -135,16 +144,28 @@ namespace RSTGameTranslation
         {
             try
             {
-                if (nCode >= 0 && _forceMouseCursorToAlwaysBeVisibleSystemWide)
+                if (nCode >= 0 && EnableMiddleButtonRegionTrigger)
                 {
-                    // Load the default arrow cursor
-                    IntPtr arrowCursor = LoadCursor(IntPtr.Zero, 32512); // IDC_ARROW = 32512
+                    int msg = wParam.ToInt32();
+                    if (msg == WM_MBUTTONDOWN)
+                    {
+                        long now = Environment.TickCount64;
+                        _swallowNextMiddleUp = true;
+                        if (now - _lastMiddleTriggerTick >= 200)
+                        {
+                            _lastMiddleTriggerTick = now;
+                            MiddleButtonRegionTriggerRequested?.Invoke(this, EventArgs.Empty);
+                        }
 
-                    // Set the cursor to the arrow
-                    SetCursor(arrowCursor);
+                        // Swallow middle-click so browsers do not enter auto-scroll mode or close tabs
+                        return (IntPtr)1;
+                    }
 
-                    // Make sure it's visible
-                    ShowCursor(true);
+                    if (msg == WM_MBUTTONUP && _swallowNextMiddleUp)
+                    {
+                        _swallowNextMiddleUp = false;
+                        return (IntPtr)1;
+                    }
                 }
             }
             catch (Exception ex)
@@ -152,7 +173,6 @@ namespace RSTGameTranslation
                 Console.WriteLine($"Error in mouse hook callback: {ex.Message}");
             }
 
-            // Always call the next hook so clicks/keys are never swallowed
             return CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
         }
         

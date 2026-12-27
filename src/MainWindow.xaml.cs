@@ -513,6 +513,11 @@ namespace RSTGameTranslation
             // Set up global keyboard hook to handle shortcuts even when console has focus
             KeyboardShortcuts.InitializeGlobalHook();
 
+            // Trigger region-select comic translation directly with the Middle Mouse Button
+            MouseManager.Instance.MiddleButtonRegionTriggerRequested += (s, e) =>
+                Dispatcher.BeginInvoke(new Action(StartRegionSelectTranslate));
+            MouseManager.Instance.Initialize();
+
             // Gamepad combos run the same hotkey functions; polling stays idle until enabled in Settings
             GamepadShortcuts.Initialize();
 
@@ -4483,7 +4488,8 @@ namespace RSTGameTranslation
 
             if (_regionSelectorWindow != null && _regionSelectorWindow.IsLoaded)
             {
-                _regionSelectorWindow.Activate();
+                _regionSelectorWindow.Close();
+                _regionSelectorWindow = null;
                 return;
             }
 

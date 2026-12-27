@@ -573,7 +573,7 @@
                         TrayMouseDoubleClick="TrayIcon_Click">
             <tb:TaskbarIcon.ContextMenu>
                 <ContextMenu>
-                    <MenuItem Header="Chọn vùng dịch (Ctrl+Alt+S)" FontWeight="Bold" Click="TrayRegionTranslate_Click" />
+                    <MenuItem Header="Chọn vùng dịch (Chuột giữa)" FontWeight="Bold" Click="TrayRegionTranslate_Click" />
                     <Separator />
                     <MenuItem Header="Kho từ vựng (Ctrl+Alt+V)" Click="TrayVocabManager_Click" />
                     <MenuItem Header="Ôn Flashcard FSRS (Ctrl+Alt+R)" Click="TrayFlashcardReview_Click" />
@@ -1062,12 +1062,12 @@
                             <StackPanel>
                                 <TextBlock Text="Phím tắt toàn cục:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
                                 <TextBlock FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"
-                                           Text="• Ctrl+Alt+S : Kéo chọn vùng dịch ngay trên trình duyệt (Esc hoặc bấm ngoài để đóng popup)&#x0a;• Ctrl+Alt+V : Mở kho từ vựng (tìm kiếm, TTS, xuất CSV/Anki)&#x0a;• Ctrl+Alt+R : Ôn Flashcard FSRS-5 (Space lật, 1–4 đánh giá)"/>
+                                           Text="• Chuột giữa : Kéo chọn vùng dịch ngay trên trình duyệt (Esc hoặc bấm ngoài để đóng popup)&#x0a;• Ctrl+Alt+V : Mở kho từ vựng (tìm kiếm, TTS, xuất CSV/Anki)&#x0a;• Ctrl+Alt+R : Ôn Flashcard FSRS-5 (Space lật, 1–4 đánh giá)"/>
                             </StackPanel>
                         </Border>
 
                         <WrapPanel>
-                            <Button Content="Chọn vùng dịch (Ctrl+Alt+S)" Padding="14,7" Margin="0,0,8,8" FontWeight="SemiBold" Click="TrayRegionTranslate_Click"/>
+                            <Button Content="Chọn vùng dịch (Chuột giữa)" Padding="14,7" Margin="0,0,8,8" FontWeight="SemiBold" Click="TrayRegionTranslate_Click"/>
                             <Button Content="Cài đặt Provider" Padding="12,7" Margin="0,0,8,8" Click="TraySettings_Click"/>
                             <Button Content="Kho từ vựng" Padding="12,7" Margin="0,0,8,8" Click="TrayVocabManager_Click"/>
                             <Button Content="Ôn Flashcard" Padding="12,7" Margin="0,0,8,8" Click="TrayFlashcardReview_Click"/>
