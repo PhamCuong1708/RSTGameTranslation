@@ -244,9 +244,13 @@ namespace RSTGameTranslation
             {
                 e.Cancel = true;  // Cancel the close
                 StopHotkeyCapture();
+                StopRegionTriggerCapture();
                 this.Hide();      // Just hide the window
                 ToolbarButton.SetState(MainWindow.Instance.settingsButton, ToolbarState.Off);
             };
+            this.PreviewKeyDown += SettingsWindow_RegionTriggerPreviewKeyDown;
+            MouseManager.Instance.TriggerCaptured += OnRegionMouseTriggerCaptured;
+            RefreshRegionTriggerDisplay();
         }
 
         /// <summary>
@@ -1415,6 +1419,113 @@ namespace RSTGameTranslation
         private HotkeySettingRow? _capturingHotkeyRow;
         private System.Windows.Threading.DispatcherTimer? _hotkeyStatusTimer;
 
+        private bool _isCapturingRegionTrigger;
+
+        private void RefreshRegionTriggerDisplay()
+        {
+            if (regionTriggerDisplayText != null)
+            {
+                regionTriggerDisplayText.Text = ConfigManager.FormatRegionTriggerDisplay(
+                    ConfigManager.Instance.GetRegionTriggerBinding());
+            }
+        }
+
+        private void RegionTriggerCaptureButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isCapturingRegionTrigger)
+            {
+                StopRegionTriggerCapture();
+                return;
+            }
+
+            StopHotkeyCapture();
+            _isCapturingRegionTrigger = true;
+            MouseManager.Instance.IsCapturingTrigger = true;
+            regionTriggerCaptureButton.Content = "Đang nghe... (Esc huỷ)";
+            regionTriggerDisplayText.Text = "Nhấn phím / tổ hợp hoặc nút chuột...";
+        }
+
+        private void StopRegionTriggerCapture()
+        {
+            _isCapturingRegionTrigger = false;
+            MouseManager.Instance.IsCapturingTrigger = false;
+            if (regionTriggerCaptureButton != null)
+                regionTriggerCaptureButton.Content = "Ghi phím / chuột...";
+            RefreshRegionTriggerDisplay();
+        }
+
+        private void RegionTriggerPreset_Click(object sender, RoutedEventArgs e)
+        {
+            StopRegionTriggerCapture();
+            if (sender is System.Windows.Controls.Button btn && btn.Tag is string binding)
+            {
+                ApplyCustomRegionTrigger(binding);
+            }
+        }
+
+        private void OnRegionMouseTriggerCaptured(string capturedBinding)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_isCapturingRegionTrigger)
+                    return;
+
+                _isCapturingRegionTrigger = false;
+                if (regionTriggerCaptureButton != null)
+                    regionTriggerCaptureButton.Content = "Ghi phím / chuột...";
+                ApplyCustomRegionTrigger(capturedBinding);
+            }));
+        }
+
+        private void SettingsWindow_RegionTriggerPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (!_isCapturingRegionTrigger)
+                return;
+
+            e.Handled = true;
+            var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+
+            if (key == System.Windows.Input.Key.Escape)
+            {
+                StopRegionTriggerCapture();
+                return;
+            }
+
+            // Wait until a non-modifier key is pressed
+            if (key is System.Windows.Input.Key.LeftCtrl or System.Windows.Input.Key.RightCtrl
+                or System.Windows.Input.Key.LeftAlt or System.Windows.Input.Key.RightAlt
+                or System.Windows.Input.Key.LeftShift or System.Windows.Input.Key.RightShift
+                or System.Windows.Input.Key.LWin or System.Windows.Input.Key.RWin)
+            {
+                return;
+            }
+
+            var parts = new List<string>();
+            var mods = System.Windows.Input.Keyboard.Modifiers;
+            if ((mods & System.Windows.Input.ModifierKeys.Control) != 0) parts.Add("CTRL");
+            if ((mods & System.Windows.Input.ModifierKeys.Alt) != 0) parts.Add("ALT");
+            if ((mods & System.Windows.Input.ModifierKeys.Shift) != 0) parts.Add("SHIFT");
+
+            string keyName = key.ToString().ToUpperInvariant();
+            if (keyName.Length == 2 && keyName[0] == 'D' && char.IsDigit(keyName[1]))
+                keyName = keyName[1].ToString();
+
+            parts.Add(keyName);
+            string binding = string.Join("+", parts);
+
+            StopRegionTriggerCapture();
+            ApplyCustomRegionTrigger(binding);
+        }
+
+        private void ApplyCustomRegionTrigger(string binding)
+        {
+            ConfigManager.Instance.SetRegionTriggerBinding(binding);
+            MouseManager.Instance.ApplyRegionTriggerBinding(binding);
+            KeyboardShortcuts.ReloadHotkeys();
+            RefreshRegionTriggerDisplay();
+            MainWindow.Instance?.RefreshRegionTriggerLabels();
+        }
+
         private void InitializeHotkeyRows()
         {
             foreach (var (function, labelKey, mainWindowLabel) in HotkeyRowDefinitions)
@@ -1441,7 +1552,9 @@ namespace RSTGameTranslation
                 GamepadShortcuts.CaptureProgress -= OnGamepadCaptureProgress;
                 GamepadShortcuts.CaptureCompleted -= OnGamepadCaptureCompleted;
                 GamepadShortcuts.ConnectionChanged -= OnGamepadConnectionChanged;
+                MouseManager.Instance.TriggerCaptured -= OnRegionMouseTriggerCaptured;
                 StopHotkeyCapture();
+                StopRegionTriggerCapture();
             };
         }
 

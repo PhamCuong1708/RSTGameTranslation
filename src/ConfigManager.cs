@@ -2477,6 +2477,57 @@ namespace RSTGameTranslation
             }
         }
 
+        private const string REGION_TRIGGER_BINDING = "region_trigger_binding";
+
+        public string GetRegionTriggerBinding()
+        {
+            return GetValue(REGION_TRIGGER_BINDING, "MOUSE_MIDDLE");
+        }
+
+        public void SetRegionTriggerBinding(string binding)
+        {
+            string normalized = (binding ?? string.Empty).Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(normalized))
+                normalized = "MOUSE_MIDDLE";
+
+            _configValues[REGION_TRIGGER_BINDING] = normalized;
+            // Sync keyboard hotkey slot: if mouse binding, clear keyboard slot; if keyboard binding, store in HOTKEY_REGION_TRANSLATE
+            _configValues[HOTKEY_REGION_TRANSLATE] = IsMouseTriggerBinding(normalized) ? string.Empty : normalized;
+            SaveConfig();
+        }
+
+        public static bool IsMouseTriggerBinding(string? binding)
+        {
+            string norm = (binding ?? string.Empty).Trim().ToUpperInvariant();
+            return norm.EndsWith("MOUSE_MIDDLE", StringComparison.Ordinal)
+                || norm.EndsWith("MOUSE_X1", StringComparison.Ordinal)
+                || norm.EndsWith("MOUSE_X2", StringComparison.Ordinal);
+        }
+
+        public static string FormatRegionTriggerDisplay(string? binding)
+        {
+            string norm = (binding ?? string.Empty).Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(norm))
+                norm = "MOUSE_MIDDLE";
+
+            string[] parts = norm.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                parts[i] = parts[i] switch
+                {
+                    "CTRL" => "Ctrl",
+                    "ALT" => "Alt",
+                    "SHIFT" => "Shift",
+                    "MOUSE_MIDDLE" => "Chuột giữa",
+                    "MOUSE_X1" => "Chuột bên 1 (Mouse4)",
+                    "MOUSE_X2" => "Chuột bên 2 (Mouse5)",
+                    _ => parts[i]
+                };
+            }
+
+            return string.Join(" + ", parts);
+        }
+
         // Get/Set language interface
         public string GetLanguageInterface()
         {

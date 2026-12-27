@@ -1330,6 +1330,41 @@
             <TabItem Header="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Tab_HotKeys]}">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="10">
+                        <!-- Custom Region Translate Trigger (Mouse Button OR Keyboard Combo) -->
+                        <GroupBox Header="Kích hoạt Chọn vùng dịch (Chuột hoặc Tổ hợp phím)" Margin="0,0,0,14" Padding="10">
+                            <StackPanel>
+                                <TextBlock Text="Bấm nút bên dưới rồi nhấn tổ hợp phím bất kỳ (vd. Ctrl+Alt+S, Alt+Q, F8) hoặc nút chuột (Chuột giữa, Mouse4, Mouse5 — có thể giữ thêm Ctrl/Alt/Shift)."
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource MutedBrush}"
+                                           FontSize="11.5"
+                                           Margin="0,0,0,8"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Đang dùng:" VerticalAlignment="Center" Margin="0,0,8,0" FontWeight="SemiBold"/>
+                                    <Border Grid.Column="1" Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" CornerRadius="4" Padding="10,5" Margin="0,0,8,0">
+                                        <TextBlock x:Name="regionTriggerDisplayText" FontWeight="Bold" FontSize="13" VerticalAlignment="Center" Text="Chuột giữa"/>
+                                    </Border>
+                                    <Button x:Name="regionTriggerCaptureButton"
+                                            Grid.Column="2"
+                                            Content="Ghi phím / chuột..."
+                                            Padding="12,5"
+                                            FontWeight="SemiBold"
+                                            Click="RegionTriggerCaptureButton_Click"/>
+                                </Grid>
+                                <WrapPanel>
+                                    <TextBlock Text="Chọn nhanh:" VerticalAlignment="Center" Foreground="{DynamicResource MutedBrush}" FontSize="11.5" Margin="0,0,8,4"/>
+                                    <Button Content="Chuột giữa" Tag="MOUSE_MIDDLE" Padding="8,3" Margin="0,0,6,4" FontSize="11.5" Click="RegionTriggerPreset_Click"/>
+                                    <Button Content="Mouse4 (Bên 1)" Tag="MOUSE_X1" Padding="8,3" Margin="0,0,6,4" FontSize="11.5" Click="RegionTriggerPreset_Click"/>
+                                    <Button Content="Mouse5 (Bên 2)" Tag="MOUSE_X2" Padding="8,3" Margin="0,0,6,4" FontSize="11.5" Click="RegionTriggerPreset_Click"/>
+                                    <Button Content="Ctrl + Alt + S" Tag="CTRL+ALT+S" Padding="8,3" Margin="0,0,6,4" FontSize="11.5" Click="RegionTriggerPreset_Click"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </GroupBox>
+
                         <!-- Hot Keys Settings -->
                         <GroupBox Header="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Grp_HotKeySettings]}" Margin="0,0,0,15" Padding="10">
                             <StackPanel>

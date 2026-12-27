@@ -513,10 +513,11 @@ namespace RSTGameTranslation
             // Set up global keyboard hook to handle shortcuts even when console has focus
             KeyboardShortcuts.InitializeGlobalHook();
 
-            // Trigger region-select comic translation directly with the Middle Mouse Button
+            // Trigger region-select comic translation directly with the configured Mouse/Keyboard trigger
             MouseManager.Instance.MiddleButtonRegionTriggerRequested += (s, e) =>
                 Dispatcher.BeginInvoke(new Action(StartRegionSelectTranslate));
             MouseManager.Instance.Initialize();
+            RefreshRegionTriggerLabels();
 
             // Gamepad combos run the same hotkey functions; polling stays idle until enabled in Settings
             GamepadShortcuts.Initialize();
@@ -4474,6 +4475,26 @@ namespace RSTGameTranslation
         private Learning.UI.RegionSelectionOverlayWindow? _regionSelectorWindow;
         private Learning.UI.RegionTranslationPopupWindow? _regionPopupWindow;
         private bool _autoOcrWasEnabledBeforeLearning;
+
+        public void RefreshRegionTriggerLabels()
+        {
+            string triggerLabel = ConfigManager.FormatRegionTriggerDisplay(
+                ConfigManager.Instance.GetRegionTriggerBinding());
+
+            if (trayRegionTranslateMenuItem != null)
+                trayRegionTranslateMenuItem.Header = $"Chọn vùng dịch ({triggerLabel})";
+
+            if (compactRegionTranslateButton != null)
+                compactRegionTranslateButton.Content = $"Chọn vùng dịch ({triggerLabel})";
+
+            if (compactShortcutGuideText != null)
+            {
+                compactShortcutGuideText.Text =
+                    $"• {triggerLabel} : Kéo chọn vùng dịch ngay trên trình duyệt (Esc hoặc bấm ngoài để đóng popup)\n" +
+                    "• Ctrl+Alt+V : Mở kho từ vựng (tìm kiếm, TTS, xuất CSV/Anki)\n" +
+                    "• Ctrl+Alt+R : Ôn Flashcard FSRS-5 (Space lật, 1–4 đánh giá)";
+            }
+        }
 
         private void TrayRegionTranslate_Click(object sender, RoutedEventArgs e) => StartRegionSelectTranslate();
 
