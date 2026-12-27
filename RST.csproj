@@ -92,4 +92,10 @@
     <Resource Include="media\donate_qr.png" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Copy OneOCR native binary and model next to rst.exe on every build/publish -->
+    <None Include="app\OneOcr\oneocr.dll" CopyToOutputDirectory="PreserveNewest" Link="oneocr.dll" />
+    <None Include="app\OneOcr\oneocr.onemodel" CopyToOutputDirectory="PreserveNewest" Link="oneocr.onemodel" />
+  </ItemGroup>
+
 </Project>

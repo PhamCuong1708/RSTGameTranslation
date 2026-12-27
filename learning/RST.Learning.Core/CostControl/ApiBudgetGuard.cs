@@ -1,7 +1,12 @@
 using System;
+using System.Collections.Generic;
 using RSTGameTranslation.Learning.Core.Storage;
 
 namespace RSTGameTranslation.Learning.Core.CostControl;
+
+public sealed record ProviderRateLimitPolicy(
+    int MinIntervalMs = 1500,
+    int MaxRequestsPerMinute = 20);
 
 public sealed record ApiBudgetPolicy(
     int MaxDailyRequests = 200,
@@ -18,17 +23,22 @@ public sealed record UsageSnapshot(
 public sealed record BudgetAuthorizationResult(
     bool Allowed,
     string? DenialReasonCode,
-    UsageSnapshot CurrentUsage);
+    UsageSnapshot CurrentUsage,
+    int RetryAfterSeconds = 0);
 
 /// <summary>
-/// Tracks session and daily AI request/token usage in SQLite and enforces
-/// user-configurable daily caps so on-demand AI calls stay predictable.
+/// Tracks session and daily AI request/token usage in SQLite, enforces configurable
+/// daily caps, enforces per-provider rate limits, and honors HTTP 429 Retry-After backoffs.
 /// </summary>
 public sealed class ApiBudgetGuard
 {
     private readonly LearningDbContext _db;
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly object _lock = new();
+
+    private readonly Dictionary<string, ProviderRateLimitPolicy> _providerRateLimits = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Queue<DateTimeOffset>> _providerRecentCalls = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTimeOffset> _providerRetryAfterUntil = new(StringComparer.OrdinalIgnoreCase);
 
     private ApiBudgetPolicy _policy;
     private int _sessionRequests;
@@ -66,12 +76,98 @@ public sealed class ApiBudgetGuard
         UsageChanged?.Invoke(this, snapshot);
     }
 
-    public BudgetAuthorizationResult TryAuthorizeCall(int estimatedTokens = 0)
+    public void SetProviderRateLimit(string providerId, ProviderRateLimitPolicy rateLimit)
+    {
+        if (string.IsNullOrWhiteSpace(providerId))
+            return;
+
+        lock (_lock)
+        {
+            _providerRateLimits[providerId.Trim()] = rateLimit;
+        }
+    }
+
+    /// <summary>
+    /// Records an HTTP 429 Retry-After cooldown for a specific provider so subsequent
+    /// requests are blocked locally until the cooldown expires.
+    /// </summary>
+    public void RecordRateLimitBackoff(string providerId, TimeSpan retryAfter)
+    {
+        if (string.IsNullOrWhiteSpace(providerId))
+            return;
+
+        TimeSpan clamped = retryAfter <= TimeSpan.Zero
+            ? TimeSpan.FromSeconds(15)
+            : (retryAfter > TimeSpan.FromMinutes(10) ? TimeSpan.FromMinutes(10) : retryAfter);
+
+        lock (_lock)
+        {
+            DateTimeOffset until = _utcNow() + clamped;
+            string key = providerId.Trim();
+            if (!_providerRetryAfterUntil.TryGetValue(key, out DateTimeOffset existing) || until > existing)
+            {
+                _providerRetryAfterUntil[key] = until;
+            }
+        }
+    }
+
+    public BudgetAuthorizationResult TryAuthorizeCall(int estimatedTokens = 0, string? providerId = null)
     {
         lock (_lock)
         {
+            DateTimeOffset now = _utcNow();
             UsageSnapshot snapshot = GetUsageSnapshotUnsafe();
 
+            // 1. Honor active HTTP 429 Retry-After window for this provider
+            if (!string.IsNullOrWhiteSpace(providerId))
+            {
+                string key = providerId.Trim();
+                if (_providerRetryAfterUntil.TryGetValue(key, out DateTimeOffset until))
+                {
+                    if (now < until)
+                    {
+                        int waitSec = Math.Max(1, (int)Math.Ceiling((until - now).TotalSeconds));
+                        return new BudgetAuthorizationResult(false, "PROVIDER_RETRY_AFTER_ACTIVE", snapshot, waitSec);
+                    }
+                    _providerRetryAfterUntil.Remove(key);
+                }
+
+                // 2. Enforce configurable per-provider rate limit (min interval & RPM)
+                if (_providerRateLimits.TryGetValue(key, out ProviderRateLimitPolicy? rl))
+                {
+                    if (!_providerRecentCalls.TryGetValue(key, out Queue<DateTimeOffset>? calls))
+                    {
+                        calls = new Queue<DateTimeOffset>();
+                        _providerRecentCalls[key] = calls;
+                    }
+
+                    DateTimeOffset windowStart = now.AddMinutes(-1);
+                    while (calls.Count > 0 && calls.Peek() < windowStart)
+                    {
+                        calls.Dequeue();
+                    }
+
+                    if (rl.MinIntervalMs > 0 && calls.Count > 0)
+                    {
+                        DateTimeOffset last = default;
+                        foreach (var ts in calls) last = ts;
+                        double elapsedMs = (now - last).TotalMilliseconds;
+                        if (elapsedMs < rl.MinIntervalMs)
+                        {
+                            int waitSec = Math.Max(1, (int)Math.Ceiling((rl.MinIntervalMs - elapsedMs) / 1000.0));
+                            return new BudgetAuthorizationResult(false, "PROVIDER_RATE_LIMITED", snapshot, waitSec);
+                        }
+                    }
+
+                    if (rl.MaxRequestsPerMinute > 0 && calls.Count >= rl.MaxRequestsPerMinute)
+                    {
+                        int waitSec = Math.Max(1, (int)Math.Ceiling((calls.Peek().AddMinutes(1) - now).TotalSeconds));
+                        return new BudgetAuthorizationResult(false, "PROVIDER_RPM_LIMIT_REACHED", snapshot, waitSec);
+                    }
+                }
+            }
+
+            // 3. Enforce daily request & token caps
             if (_policy.MaxDailyRequests > 0 && snapshot.DailyRequests >= _policy.MaxDailyRequests)
             {
                 return new BudgetAuthorizationResult(false, "DAILY_REQUEST_LIMIT_REACHED", snapshot);
@@ -91,7 +187,8 @@ public sealed class ApiBudgetGuard
         string normalizedProvider = string.IsNullOrWhiteSpace(providerId) ? "unknown" : providerId.Trim();
         int safeIn = Math.Max(0, inputTokens);
         int safeOut = Math.Max(0, outputTokens);
-        string dateKey = _utcNow().ToString("yyyy-MM-dd");
+        DateTimeOffset now = _utcNow();
+        string dateKey = now.ToString("yyyy-MM-dd");
 
         UsageSnapshot snapshot;
         lock (_lock)
@@ -111,6 +208,13 @@ public sealed class ApiBudgetGuard
             cmd.Parameters.AddWithValue("$inTok", safeIn);
             cmd.Parameters.AddWithValue("$outTok", safeOut);
             cmd.ExecuteNonQuery();
+
+            if (!_providerRecentCalls.TryGetValue(normalizedProvider, out Queue<DateTimeOffset>? calls))
+            {
+                calls = new Queue<DateTimeOffset>();
+                _providerRecentCalls[normalizedProvider] = calls;
+            }
+            calls.Enqueue(now);
 
             _sessionRequests++;
             _sessionTokens += safeIn + safeOut;

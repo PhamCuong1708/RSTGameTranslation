@@ -455,6 +455,7 @@ namespace RSTGameTranslation
             KeyboardShortcuts.LearningModeToggleRequested += (s, e) => ToggleLearningOverlay();
             KeyboardShortcuts.VocabManagerRequested += (s, e) => OpenVocabManagerWindow();
             KeyboardShortcuts.FlashcardReviewRequested += (s, e) => OpenFlashcardReviewWindow();
+            KeyboardShortcuts.RegionTranslateRequested += (s, e) => StartRegionSelectTranslate();
 
             // Audio service hotkey
             KeyboardShortcuts.AudioServiceToggleRequested += async (s, e) =>
@@ -4465,7 +4466,60 @@ namespace RSTGameTranslation
         private Learning.UI.LearningOverlayWindow? _learningOverlayWindow;
         private Learning.UI.VocabManagerWindow? _vocabManagerWindow;
         private Learning.UI.FlashcardReviewWindow? _flashcardReviewWindow;
+        private Learning.UI.RegionSelectionOverlayWindow? _regionSelectorWindow;
+        private Learning.UI.RegionTranslationPopupWindow? _regionPopupWindow;
         private bool _autoOcrWasEnabledBeforeLearning;
+
+        private void TrayRegionTranslate_Click(object sender, RoutedEventArgs e) => StartRegionSelectTranslate();
+
+        private void StartRegionSelectTranslate()
+        {
+            // Close any previous side popup or selector before starting a new drag
+            if (_regionPopupWindow != null && _regionPopupWindow.IsLoaded)
+            {
+                _regionPopupWindow.Close();
+                _regionPopupWindow = null;
+            }
+
+            if (_regionSelectorWindow != null && _regionSelectorWindow.IsLoaded)
+            {
+                _regionSelectorWindow.Activate();
+                return;
+            }
+
+            _regionSelectorWindow = new Learning.UI.RegionSelectionOverlayWindow();
+            _regionSelectorWindow.Closed += (_, _) => _regionSelectorWindow = null;
+            _regionSelectorWindow.RegionSelected += async (_, selected) =>
+            {
+                try
+                {
+                    var (ocrEngine, srcLang, result, cropPng) =
+                        await Learning.Bridge.LearningBridge.Instance.CaptureAndTranslateRegionAsync(selected.ScreenPixelRect);
+
+                    if (_regionPopupWindow != null && _regionPopupWindow.IsLoaded)
+                    {
+                        _regionPopupWindow.Close();
+                    }
+
+                    _regionPopupWindow = new Learning.UI.RegionTranslationPopupWindow(
+                        selected.ScreenDipRect,
+                        ocrEngine,
+                        srcLang,
+                        result,
+                        cropPng,
+                        ConfigManager.Instance.GetActiveProfile());
+                    _regionPopupWindow.Closed += (_, _) => _regionPopupWindow = null;
+                    _regionPopupWindow.Show();
+                    _regionPopupWindow.Activate();
+                }
+                catch (Exception ex)
+                {
+                    Learning.Bridge.LearningBridge.Instance.Logger.Error("region_translate_ui_failed", ex.GetType().Name);
+                }
+            };
+            _regionSelectorWindow.Show();
+            _regionSelectorWindow.Activate();
+        }
 
         private void TrayVocabManager_Click(object sender, RoutedEventArgs e) => OpenVocabManagerWindow();
         private void TrayFlashcardReview_Click(object sender, RoutedEventArgs e) => OpenFlashcardReviewWindow();

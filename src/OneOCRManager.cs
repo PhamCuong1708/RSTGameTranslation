@@ -117,6 +117,9 @@ namespace RSTGameTranslation
         private long _processOptions;
         private bool _pipelineInitialized;
 
+        public bool IsPipelineReady => _pipelineInitialized;
+        public string? LastInitError { get; private set; }
+
         // Singleton instance
         public static OneOCRManager Instance => _instance.Value;
 
@@ -209,7 +212,10 @@ namespace RSTGameTranslation
 
                 if (!File.Exists(Path.Combine(appDir, modelPath)))
                 {
+                    LastInitError = "MISSING_ONEOCR_MODEL";
                     Console.WriteLine($"OneOCR: model file not found: {Path.Combine(appDir, modelPath)}");
+                    Learning.Bridge.LearningBridge.Instance.Logger.Error("oneocr_init_failed", LastInitError, engine: "OneOCR");
+                    Learning.Bridge.LearningBridge.Instance.ReportFallback("OneOCR", "Windows OCR", "Thiếu file oneocr.onemodel");
                     return;
                 }
 
@@ -217,8 +223,11 @@ namespace RSTGameTranslation
                 long res = NativeMethods.CreateOcrPipeline(modelPath, key, Context, out _pipeline);
                 if (res != 0)
                 {
+                    LastInitError = $"CREATE_PIPELINE_ERR_{res}";
                     Console.WriteLine($"OneOCR: failed to create OCR pipeline. Error code: {res}. " +
                         "Check that oneocr.dll, oneocr.onemodel and onnxruntime.dll in the app folder come from the same release.");
+                    Learning.Bridge.LearningBridge.Instance.Logger.Error("oneocr_init_failed", LastInitError, engine: "OneOCR");
+                    Learning.Bridge.LearningBridge.Instance.ReportFallback("OneOCR", "Windows OCR", $"Lỗi nạp pipeline OneOCR (mã {res})");
                     return;
                 }
 
@@ -237,11 +246,15 @@ namespace RSTGameTranslation
                 }
 
                 _pipelineInitialized = true;
+                LastInitError = null;
                 Console.WriteLine("OCR pipeline initialized successfully");
             }
             catch (Exception ex)
             {
+                LastInitError = ex.GetType().Name;
                 Console.WriteLine($"Error initializing OCR pipeline: {ex.Message}");
+                Learning.Bridge.LearningBridge.Instance.Logger.Error("oneocr_init_exception", LastInitError, engine: "OneOCR");
+                Learning.Bridge.LearningBridge.Instance.ReportFallback("OneOCR", "Windows OCR", $"Lỗi nạp OneOCR ({LastInitError})");
             }
             finally
             {

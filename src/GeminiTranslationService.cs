@@ -144,6 +144,16 @@ namespace RSTGameTranslation
                     _consecutiveFailures++;
                     Console.WriteLine($"Gemini API error: {response.StatusCode}, {errorMessage}, error count: {_consecutiveFailures}");
 
+                    if ((int)response.StatusCode == 429)
+                    {
+                        TimeSpan retryAfter = response.Headers.RetryAfter?.Delta
+                            ?? (response.Headers.RetryAfter?.Date.HasValue == true
+                                ? response.Headers.RetryAfter.Date.Value - DateTimeOffset.UtcNow
+                                : TimeSpan.FromSeconds(30));
+                        Learning.Bridge.LearningBridge.Instance.BudgetGuard.RecordRateLimitBackoff("Gemini", retryAfter);
+                        Learning.Bridge.LearningBridge.Instance.Logger.Warn("provider_http_429", engine: "Gemini", errorCode: "HTTP_429", httpStatus: 429);
+                    }
+
                     // Rate limit, quota or invalid key: retry with another key
                     if (ApiKeyRotation.ShouldSwitchApiKey(response.StatusCode, errorMessage) &&
                         ApiKeyRotation.GetKeyToRetry("Gemini", apiKey, triedKeys) is string nextKey)

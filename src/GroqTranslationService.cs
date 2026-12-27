@@ -84,6 +84,16 @@ namespace RSTGameTranslation
                     _consecutiveFailures++;
                     Console.WriteLine($"Groq API error: {response.StatusCode}, {errorMessage}, error count: {_consecutiveFailures}");
 
+                    if ((int)response.StatusCode == 429)
+                    {
+                        TimeSpan retryAfter = response.Headers.RetryAfter?.Delta
+                            ?? (response.Headers.RetryAfter?.Date.HasValue == true
+                                ? response.Headers.RetryAfter.Date.Value - DateTimeOffset.UtcNow
+                                : TimeSpan.FromSeconds(30));
+                        Learning.Bridge.LearningBridge.Instance.BudgetGuard.RecordRateLimitBackoff("Groq", retryAfter);
+                        Learning.Bridge.LearningBridge.Instance.Logger.Warn("provider_http_429", engine: "Groq", errorCode: "HTTP_429", httpStatus: 429);
+                    }
+
                     // Rate limit, quota or invalid key: retry with another key
                     if (ApiKeyRotation.ShouldSwitchApiKey(response.StatusCode, errorMessage) &&
                         ApiKeyRotation.GetKeyToRetry("Groq", apiKey, triedKeys) is string nextKey)

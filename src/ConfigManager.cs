@@ -69,6 +69,7 @@ namespace RSTGameTranslation
         public const string HOTKEY_LEARNING_MODE = "hotkey_learning_mode";
         public const string HOTKEY_VOCAB_MANAGER = "hotkey_vocab_manager";
         public const string HOTKEY_FLASHCARD_REVIEW = "hotkey_flashcard_review";
+        public const string HOTKEY_REGION_TRANSLATE = "hotkey_region_translate";
 
         // Config keys
         public const string GEMINI_API_KEY = "gemini_api_key";
@@ -562,6 +563,7 @@ namespace RSTGameTranslation
             _configValues[HOTKEY_LEARNING_MODE] = "CTRL+ALT+H";
             _configValues[HOTKEY_VOCAB_MANAGER] = "CTRL+ALT+V";
             _configValues[HOTKEY_FLASHCARD_REVIEW] = "CTRL+ALT+R";
+            _configValues[HOTKEY_REGION_TRANSLATE] = "CTRL+ALT+S";
             _configValues[SHOW_ICON_SIGNAL] = "true";
             _configValues[AUTO_OCR] = "true";
             _configValues[EXCLUDE_CHARACTER_NAME] = "false";
@@ -1208,6 +1210,7 @@ namespace RSTGameTranslation
             ["Learning Mode"] = (HOTKEY_LEARNING_MODE, "CTRL+ALT+H"),
             ["Vocab Manager"] = (HOTKEY_VOCAB_MANAGER, "CTRL+ALT+V"),
             ["Flashcard Review"] = (HOTKEY_FLASHCARD_REVIEW, "CTRL+ALT+R"),
+            ["Region Translate"] = (HOTKEY_REGION_TRANSLATE, "CTRL+ALT+S"),
         };
 
         // Set Hotkey (an empty string means the function has no hotkey)

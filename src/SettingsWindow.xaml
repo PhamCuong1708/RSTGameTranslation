@@ -556,19 +556,23 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <ComboBox x:Name="groqModelComboBox" Grid.Column="0"
                                             SelectionChanged="GroqModelComboBox_SelectionChanged"
                                             LostFocus="GroqModelComboBox_LostFocus"
                                             IsEditable="True"
                                             Foreground="{DynamicResource TextBrush}">
+                                        <ComboBoxItem Content="llama-3.3-70b-versatile"/>
+                                        <ComboBoxItem Content="llama-3.1-8b-instant"/>
+                                        <ComboBoxItem Content="qwen/qwen3-32b"/>
                                         <ComboBoxItem Content="openai/gpt-oss-120b"/>
                                         <ComboBoxItem Content="openai/gpt-oss-20b"/>
-                                        <ComboBoxItem Content="qwen/qwen3.8-27b"/>
-                                        <ComboBoxItem Content="meta-llama/llama-prompt-guard-2-86m"/>
-                                        <ComboBoxItem Content="meta-llama/llama-prompt-guard-2-22m"/>
                                     </ComboBox>
-                                    <Button x:Name="viewGroqModelsButton" Content="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Btn_ViewModels]}" Grid.Column="1"
+                                    <Button x:Name="testGroqConnectionButton" Content="Kiểm tra kết nối" Grid.Column="1"
+                                           Margin="5,0,0,0" Padding="8,0" Click="TestGroqConnectionButton_Click"
+                                           ToolTip="Gửi 1 lượt gọi thử nhỏ qua ApiBudgetGuard để kiểm tra Groq API key &amp; model"/>
+                                    <Button x:Name="viewGroqModelsButton" Content="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Btn_ViewModels]}" Grid.Column="2"
                                            Margin="5,0,0,0" Padding="5,0" Click="ViewGroqModelsButton_Click"
                                            ToolTip="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Tip_GroqDocs]}"/>
                                 </Grid>

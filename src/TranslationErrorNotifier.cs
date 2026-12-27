@@ -1,37 +1,38 @@
 using System.Collections.Generic;
+using RSTGameTranslation.Learning.Bridge;
 
 namespace RSTGameTranslation
 {
     /// <summary>
-    /// Shows translation service error dialogs at most once per failure streak.
-    /// With auto-OCR a failing service is called every capture cycle, so showing a modal
-    /// dialog on every failure would flood the user with popups.
+    /// Surfaces translation service errors at most once per failure streak as a
+    /// non-modal warning on the EngineStatusBadge (never flooding the user with modal dialogs).
     /// </summary>
     public static class TranslationErrorNotifier
     {
         private static readonly HashSet<string> _notifiedServices = new HashSet<string>();
         private static readonly object _lock = new object();
 
+        public static int NotificationCount { get; private set; }
+
         /// <summary>
-        /// Show the error dialog unless one was already shown for this service since its last success.
+        /// Report a non-modal error once per failure streak for this service.
         /// </summary>
         public static void ShowOnce(string service, string message, string title)
         {
             lock (_lock)
             {
                 if (!_notifiedServices.Add(service)) return;
+                NotificationCount++;
             }
 
-            // Application.Current is null during shutdown
-            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
-            {
-                System.Windows.MessageBox.Show(message, title,
-                    System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
-            });
+            // Never pop modal MessageBox loops; surface a single non-modal warning on EngineStatusBadge
+            // and log only the operational error code (never prompt/text/key).
+            LearningBridge.Instance.Logger.Warn("translation_error_surfaced", engine: service, errorCode: "PROVIDER_ERROR");
+            LearningBridge.Instance.ReportBudgetBlocked(service, string.IsNullOrWhiteSpace(title) ? "PROVIDER_ERROR" : title);
         }
 
         /// <summary>
-        /// Re-arm the dialog for this service after a successful translation.
+        /// Re-arm the notification for this service after a successful translation.
         /// </summary>
         public static void Reset(string service)
         {
@@ -39,6 +40,7 @@ namespace RSTGameTranslation
             {
                 _notifiedServices.Remove(service);
             }
+            LearningBridge.Instance.ClearBudgetBlocked();
         }
     }
 }

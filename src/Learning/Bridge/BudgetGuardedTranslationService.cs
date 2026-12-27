@@ -26,12 +26,15 @@ internal sealed class BudgetGuardedTranslationService : ITranslationService
         bridge.Initialize();
 
         int estimatedInputTokens = TokenUsageExtractor.EstimateRequestTokens(prompt, jsonData);
-        BudgetAuthorizationResult auth = bridge.BudgetGuard.TryAuthorizeCall(estimatedInputTokens);
+        BudgetAuthorizationResult auth = bridge.BudgetGuard.TryAuthorizeCall(estimatedInputTokens, _serviceName);
         if (!auth.Allowed)
         {
             string reasonCode = auth.DenialReasonCode ?? "BUDGET_LIMIT_REACHED";
+            string detail = auth.RetryAfterSeconds > 0
+                ? $"{reasonCode} (chờ {auth.RetryAfterSeconds}s)"
+                : reasonCode;
             bridge.Logger.Warn("budget_limit_reached", engine: _serviceName, errorCode: reasonCode);
-            bridge.ReportBudgetBlocked(_serviceName, reasonCode);
+            bridge.ReportBudgetBlocked(_serviceName, detail);
             return null;
         }
 

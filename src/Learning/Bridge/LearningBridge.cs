@@ -10,6 +10,7 @@ using RSTGameTranslation.Learning.Core.CostControl;
 using RSTGameTranslation.Learning.Core.Dictionary;
 using RSTGameTranslation.Learning.Core.Logging;
 using RSTGameTranslation.Learning.Core.Models;
+using RSTGameTranslation.Learning.Core.RegionTranslate;
 using RSTGameTranslation.Learning.Core.Security;
 using RSTGameTranslation.Learning.Core.SRS;
 using RSTGameTranslation.Learning.Core.Storage;
@@ -52,6 +53,7 @@ public sealed class LearningBridge : IDisposable
     public DictionaryImporter DictionaryImporter { get; }
     public VocabRepository Vocab { get; }
     public FlashcardRepository Flashcards { get; }
+    public RegionTranslationService RegionTranslate { get; }
     public string CurrentSessionId { get; } = DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss-") + Guid.NewGuid().ToString("N")[..6];
 
     /// <summary>
@@ -77,6 +79,11 @@ public sealed class LearningBridge : IDisposable
         DictionaryImporter = new DictionaryImporter(Paths.DictionariesDirectory, Logger);
         Vocab = new VocabRepository(Database);
         Flashcards = new FlashcardRepository(Database, Vocab);
+        RegionTranslate = new RegionTranslationService(BudgetGuard, Logger);
+
+        // Conservative default per-provider rate limits to prevent quota spikes
+        BudgetGuard.SetProviderRateLimit("Gemini", new ProviderRateLimitPolicy(MinIntervalMs: 1500, MaxRequestsPerMinute: 15));
+        BudgetGuard.SetProviderRateLimit("Groq", new ProviderRateLimitPolicy(MinIntervalMs: 1200, MaxRequestsPerMinute: 25));
 
         _engineStatus = new EngineStatusInfo(
             OcrEngine: "OneOCR",
@@ -267,6 +274,104 @@ public sealed class LearningBridge : IDisposable
         byte[] hash = System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes((sourceText ?? string.Empty).Trim()));
         return "blk_" + Convert.ToHexString(hash)[..12].ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// Captures ONLY the dragged screen region, runs local OCR (OneOCR with explicit
+    /// Windows OCR fallback if OneOCR fails), and translates via RegionTranslationService.
+    /// </summary>
+    public async System.Threading.Tasks.Task<(string OcrEngine, string SourceLang, RegionTranslationResult Result, byte[]? CropPng)> CaptureAndTranslateRegionAsync(
+        System.Drawing.Rectangle screenPixelRect)
+    {
+        Initialize();
+
+        string sourceLang = ConfigManager.Instance.GetSourceLanguage();
+        string targetLang = ConfigManager.Instance.GetTargetLanguage();
+        string primaryService = ConfigManager.Instance.GetCurrentTranslationService();
+        string primaryModel = ConfigManager.Instance.GetCurrentTranslationModel();
+        string effectiveOcr = ConfigManager.Instance.GetOcrMethod();
+
+        using var bmp = new Bitmap(screenPixelRect.Width, screenPixelRect.Height, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.CopyFromScreen(screenPixelRect.Left, screenPixelRect.Top, 0, 0, screenPixelRect.Size, CopyPixelOperation.SourceCopy);
+        }
+
+        byte[]? cropPng = null;
+        try
+        {
+            using var ms = new MemoryStream();
+            bmp.Save(ms, ImageFormat.Png);
+            cropPng = ms.ToArray();
+        }
+        catch { }
+
+        // Run local OCR ONLY on the captured region
+        string ocrText = string.Empty;
+        if (string.Equals(effectiveOcr, "Windows OCR", StringComparison.OrdinalIgnoreCase))
+        {
+            var winLines = await WindowsOCRManager.Instance.GetOcrLinesFromBitmapAsync(bmp, sourceLang);
+            ocrText = string.Join(" ", winLines.Select(l => l.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
+        }
+        else
+        {
+            await OneOCRManager.Instance.InitializeAsync();
+            if (OneOCRManager.Instance.IsPipelineReady)
+            {
+                var lines = await OneOCRManager.Instance.GetOcrLinesFromBitmapAsync(bmp);
+                ocrText = string.Join(" ", lines.Select(l => l.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
+            }
+            else
+            {
+                string reason = OneOCRManager.Instance.LastInitError ?? "ONEOCR_UNAVAILABLE";
+                effectiveOcr = "Windows OCR (Fallback)";
+                ReportFallback("OneOCR", "Windows OCR", $"OneOCR lỗi ({reason}), chuyển sang Windows OCR");
+                var winLines = await WindowsOCRManager.Instance.GetOcrLinesFromBitmapAsync(bmp, sourceLang);
+                ocrText = string.Join(" ", winLines.Select(l => l.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(ocrText))
+        {
+            var empty = new RegionTranslationResult(
+                string.Empty, string.Empty, primaryService, primaryModel,
+                FromCache: false, UsedFallback: false, FallbackFromProvider: null,
+                WarningMessage: "Không nhận diện được chữ trong vùng vừa chọn.", BlockedByBudget: false);
+            return (effectiveOcr, sourceLang, empty, cropPng);
+        }
+
+        string srcName = LanguageCatalog.GetEnglishName(sourceLang);
+        string tgtName = LanguageCatalog.GetEnglishName(targetLang);
+        string basePrompt = ConfigManager.Instance.GetLlmPrompt()
+            .Replace("source_language", srcName)
+            .Replace("target_language", tgtName);
+
+        StoryContextBundle bundle = GetActiveStoryBundle();
+        var recentPairs = StoryContext.GetRecentDialoguePairs(CurrentSessionId, bundle.Profile.Id, maxCount: 4);
+
+        ITranslationService primarySvc = TranslationServiceFactory.CreateService(primaryService);
+        ITranslationService googleFreeSvc = new GoogleTranslateService();
+
+        var result = await RegionTranslate.TranslateRegionAsync(
+            sourceText: ocrText,
+            sourceLanguage: srcName,
+            targetLanguage: tgtName,
+            primaryService: primaryService,
+            primaryModel: primaryModel,
+            basePrompt: basePrompt,
+            storyBundle: bundle,
+            recentPairs: recentPairs,
+            primaryTranslateRawAsync: (json, prompt) => primarySvc.TranslateAsync(json, prompt),
+            googleFreeFallbackRawAsync: (json, prompt) => googleFreeSvc.TranslateAsync(json, prompt),
+            allowExplicitGoogleFallback: true,
+            enforceBudgetHere: false);
+
+        if (result.UsedFallback && !string.IsNullOrWhiteSpace(result.FallbackFromProvider))
+        {
+            ReportFallback(result.FallbackFromProvider, result.EffectiveProvider, "Provider chính lỗi/quota — không đảm bảo nhất quán xưng hô");
+        }
+
+        return (effectiveOcr, sourceLang, result, cropPng);
     }
 
     public LearningSnapshot? GetLatestSnapshot()

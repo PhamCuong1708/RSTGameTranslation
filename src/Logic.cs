@@ -1803,6 +1803,16 @@ namespace RSTGameTranslation
 
                 try
                 {
+                    await OneOCRManager.Instance.InitializeAsync();
+                    if (!OneOCRManager.Instance.IsPipelineReady)
+                    {
+                        string reason = OneOCRManager.Instance.LastInitError ?? "ONEOCR_UNAVAILABLE";
+                        Learning.Bridge.LearningBridge.Instance.ReportFallback("OneOCR", "Windows OCR", $"OneOCR lỗi ({reason}), chuyển sang Windows OCR");
+                        var winLines = await WindowsOCRManager.Instance.GetOcrLinesFromBitmapAsync(bitmap, sourceLanguage);
+                        await WindowsOCRManager.Instance.ProcessWindowsOcrResults(winLines, sourceLanguage);
+                        return;
+                    }
+
                     var textLines = await OneOCRManager.Instance.GetOcrLinesFromBitmapAsync(bitmap);
 
                     // Process the OCR results with language code

@@ -3553,6 +3553,45 @@ namespace RSTGameTranslation
             OpenUrl("https://console.groq.com/docs/models");
         }
 
+        private async void TestGroqConnectionButton_Click(object sender, RoutedEventArgs e)
+        {
+            string key = ConfigManager.Instance.GetGroqApiKey();
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                System.Windows.MessageBox.Show(
+                    "Chưa cấu hình Groq API key. Vui lòng nhập key và bấm Save trước khi kiểm tra.",
+                    "Kiểm tra kết nối Groq",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
+            testGroqConnectionButton.IsEnabled = false;
+            try
+            {
+                // Routed through TranslationServiceFactory -> BudgetGuardedTranslationService -> ApiBudgetGuard
+                ITranslationService groq = TranslationServiceFactory.CreateService("Groq");
+                const string testPrompt = "Return ONLY JSON: {\"text_blocks\":[{\"id\":\"ping\",\"text\":\"OK\"}]}";
+                const string testJson = "{\"source_language\":\"English\",\"target_language\":\"Vietnamese\",\"text_blocks\":[{\"id\":\"ping\",\"text\":\"hello\"}]}";
+                string? reply = await groq.TranslateAsync(testJson, testPrompt);
+
+                bool ok = !string.IsNullOrEmpty(reply);
+                Learning.Bridge.LearningBridge.Instance.Logger.Info(ok ? "groq_test_ok" : "groq_test_failed", engine: "Groq");
+
+                System.Windows.MessageBox.Show(
+                    ok
+                        ? $"Kết nối Groq thành công (model: {ConfigManager.Instance.GetGroqModel()})."
+                        : "Không kết nối được Groq (kiểm tra API key DPAPI, model, hoặc hạn mức ApiBudgetGuard).",
+                    "Kiểm tra kết nối Groq",
+                    MessageBoxButton.OK,
+                    ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            }
+            finally
+            {
+                testGroqConnectionButton.IsEnabled = true;
+            }
+        }
+
         private void ViewMistralModelsButton_Click(object sender, RoutedEventArgs e)
         {
             OpenUrl("https://docs.mistral.ai/getting-started/models/models_overview/");

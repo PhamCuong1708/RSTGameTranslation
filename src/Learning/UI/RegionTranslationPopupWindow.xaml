@@ -1,0 +1,93 @@
+<Window x:Class="RSTGameTranslation.Learning.UI.RegionTranslationPopupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        Width="440"
+        MaxHeight="520"
+        SizeToContent="Height"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        Deactivated="Window_Deactivated">
+    <Border Background="{DynamicResource SurfaceBrush}"
+            BorderBrush="{DynamicResource AccentBrush}"
+            BorderThickness="1.5"
+            CornerRadius="8"
+            Padding="12">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="490">
+            <StackPanel>
+                <!-- Header: Engine + Cache + Close -->
+                <Grid Margin="0,0,0,6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="EngineHeaderText"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource MutedBrush}"
+                               Text="OCR: OneOCR | Dịch: Groq"/>
+                    <Button Grid.Column="1" Content="✕" Width="22" Height="22" Padding="0" FontSize="11" Click="CloseButton_Click"/>
+                </Grid>
+
+                <!-- Fallback / Group B Warning Banner -->
+                <Border x:Name="WarningBanner"
+                        Visibility="Collapsed"
+                        Background="#28B45309"
+                        BorderBrush="{DynamicResource WarningBrush}"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Padding="6,4"
+                        Margin="0,0,0,8">
+                    <TextBlock x:Name="WarningBannerText"
+                               FontSize="11"
+                               Foreground="{DynamicResource WarningBrush}"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"/>
+                </Border>
+
+                <!-- Tokenized Source Text (Clickable chips: Unknown=Blue, Learning=Yellow, Known/Ignored=None) -->
+                <TextBlock Text="Câu gốc (bấm từ để tra offline &amp; lưu):" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,4"/>
+                <Border Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">
+                    <WrapPanel x:Name="TokensWrapPanel"/>
+                </Border>
+
+                <!-- Vietnamese Translation -->
+                <TextBlock Text="Bản dịch:" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,3"/>
+                <Border Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">
+                    <TextBlock x:Name="TranslationText" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Text="Đang dịch..."/>
+                </Border>
+
+                <!-- Inline Word Inspector (visible after clicking any token) -->
+                <Border x:Name="WordInspectorBorder"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource BgBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="8"
+                        Margin="0,0,0,6">
+                    <StackPanel>
+                        <TextBlock x:Name="SelectedWordTitle" FontSize="14" FontWeight="Bold" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="SelectedWordMeta" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,1,0,6" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="SelectedWordMeaning" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
+                        <WrapPanel>
+                            <Button Content="Lưu từ (+ thẻ Cloze)" Padding="8,4" Margin="0,0,6,4" Click="SaveWordButton_Click"/>
+                            <Button Content="Đã biết" Padding="8,4" Margin="0,0,6,4" Click="MarkKnownButton_Click"/>
+                            <Button Content="Bỏ qua" Padding="8,4" Margin="0,0,0,4" Click="MarkIgnoredButton_Click"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock x:Name="FooterHintText"
+                           FontSize="11"
+                           Foreground="{DynamicResource MutedBrush}"
+                           Text="Nhấn Esc hoặc bấm ra ngoài để đóng."/>
+            </StackPanel>
+        </ScrollViewer>
+    </Border>
+</Window>
