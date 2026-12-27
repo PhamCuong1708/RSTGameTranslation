@@ -54,14 +54,14 @@ public static class DictionaryCatalog
 
         new DictionaryPackInfo(
             Id: FreeDictEnViId,
-            DisplayName: "FreeDict / Wiktionary (Anh – Việt)",
+            DisplayName: "Từ điển Anh – Việt (FVDP 109K)",
             LanguageCode: "en",
             TargetDbFileName: EnglishDbFileName,
-            DownloadUrl: "https://download.freedict.org/dictionaries/eng-vie/0.1.1/freedict-eng-vie-0.1.1.src.tar.xz",
-            EstimatedDownloadMb: 4.0,
-            EstimatedDiskMb: 12.0,
-            LicenseName: "GPL-3.0 / CC BY-SA 3.0",
-            AttributionText: "FreeDict English–Vietnamese dictionary (open-source lexical data, GPL/CC BY-SA). Also supports importing local TSV/TEI XML files.")
+            DownloadUrl: "https://raw.githubusercontent.com/yenthanh132/avdict-database-sqlite-converter/master/anhviet109K.txt",
+            EstimatedDownloadMb: 14.8,
+            EstimatedDiskMb: 24.0,
+            LicenseName: "GPL-2.0 / GFDL (FVDP)",
+            AttributionText: "Free Vietnamese Dictionary Project (FVDP / Hồ Ngọc Đức, anhviet109K, ~109k entries, open-source). Also supports local TEI XML / TSV import.")
     };
 
     public static DictionaryPackInfo? TryGet(string packId)

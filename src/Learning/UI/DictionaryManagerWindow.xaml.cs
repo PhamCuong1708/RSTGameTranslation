@@ -13,11 +13,15 @@ public partial class DictionaryManagerWindow : Window
 {
     private sealed record PackRow(
         DictionaryPackInfo Pack,
+        bool IsInstalled,
+        int EntryCount,
         string DisplayName,
         string StatusText,
         string SizeText,
         string LicenseName,
         string AttributionText);
+
+    private readonly Dictionary<string, string> _packErrors = new(StringComparer.OrdinalIgnoreCase);
 
     public DictionaryManagerWindow()
     {
@@ -28,13 +32,30 @@ public partial class DictionaryManagerWindow : Window
     private void RefreshPacks()
     {
         var statuses = LearningBridge.Instance.Dictionary.GetInstalledPackStatuses();
-        PacksDataGrid.ItemsSource = statuses.Select(s => new PackRow(
-            s.Pack,
-            s.Pack.DisplayName,
-            s.IsInstalled ? $"Đã cài ({s.EntryCount:N0} mục)" : "Chưa cài",
-            $"~{s.Pack.EstimatedDownloadMb:0.#} MB / ~{s.Pack.EstimatedDiskMb:0.#} MB",
-            s.Pack.LicenseName,
-            s.Pack.AttributionText)).ToList();
+        PacksDataGrid.ItemsSource = statuses.Select(s =>
+        {
+            string statusText = s.IsInstalled
+                ? $"Đã cài ({s.EntryCount:N0} mục)"
+                : _packErrors.TryGetValue(s.Pack.Id, out string? err)
+                    ? $"Lỗi: {err}"
+                    : "Chưa cài";
+
+            return new PackRow(
+                s.Pack,
+                s.IsInstalled,
+                s.EntryCount,
+                s.Pack.DisplayName,
+                statusText,
+                $"~{s.Pack.EstimatedDownloadMb:0.#} MB / ~{s.Pack.EstimatedDiskMb:0.#} MB",
+                s.Pack.LicenseName,
+                s.Pack.AttributionText);
+        }).ToList();
+
+        int remaining = statuses.Count(s => !s.IsInstalled);
+        double remMb = statuses.Where(s => !s.IsInstalled).Sum(s => s.Pack.EstimatedDownloadMb);
+        DownloadAllButton.Content = remaining > 0
+            ? $"Tải & nạp {remaining} gói chưa cài (~{remMb:0.#} MB)"
+            : "Tất cả 4 gói đã cài";
     }
 
     private void SetBusy(bool busy)
@@ -51,7 +72,8 @@ public partial class DictionaryManagerWindow : Window
         var pending = statuses.Where(s => !s.IsInstalled).Select(s => s.Pack).ToList();
         if (pending.Count == 0)
         {
-            pending = DictionaryCatalog.AllPacks.ToList();
+            StatusText.Text = "Tất cả 4 gói từ điển đã được cài sẵn (không cần nạp lại).";
+            return;
         }
 
         double totalDownloadMb = pending.Sum(p => p.EstimatedDownloadMb);
@@ -89,6 +111,7 @@ public partial class DictionaryManagerWindow : Window
                 try
                 {
                     int imported = await LearningBridge.Instance.DictionaryImporter.DownloadAndImportPackAsync(pack.Id, progress);
+                    _packErrors.Remove(pack.Id);
                     succeeded++;
                     RefreshPacks();
                     StatusText.Text = $"[{stepIdx}/{pending.Count}] Đã nạp {imported:N0} mục cho {pack.DisplayName}.";
@@ -96,8 +119,11 @@ public partial class DictionaryManagerWindow : Window
                 catch (Exception ex)
                 {
                     LearningBridge.Instance.Logger.Error("dict_download_failed", ex.GetType().Name, engine: pack.Id);
-                    failed.Add($"{pack.DisplayName}: {ex.Message}");
-                    StatusText.Text = $"[{stepIdx}/{pending.Count}] Lỗi {pack.DisplayName}: {ex.Message}";
+                    string shortErr = ToVietnameseErrorSummary(ex);
+                    _packErrors[pack.Id] = shortErr;
+                    failed.Add($"{pack.DisplayName} ({shortErr})");
+                    RefreshPacks();
+                    StatusText.Text = $"[{stepIdx}/{pending.Count}] Lỗi {pack.DisplayName}: {shortErr}";
                 }
             }
 
@@ -128,6 +154,12 @@ public partial class DictionaryManagerWindow : Window
         }
 
         var pack = row.Pack;
+        if (row.IsInstalled)
+        {
+            StatusText.Text = $"Gói '{pack.DisplayName}' đã cài sẵn ({row.EntryCount:N0} mục) — bỏ qua để không nạp trùng.";
+            return;
+        }
+
         var confirm = MessageBox.Show(
             $"Xác nhận tải, tự giải nén và nạp gói từ điển offline:\n\n" +
             $"• Gói: {pack.DisplayName}\n" +
@@ -150,13 +182,17 @@ public partial class DictionaryManagerWindow : Window
         try
         {
             int imported = await LearningBridge.Instance.DictionaryImporter.DownloadAndImportPackAsync(pack.Id, progress);
+            _packErrors.Remove(pack.Id);
             RefreshPacks();
             StatusText.Text = $"Hoàn tất! Đã nạp {imported:N0} mục cho '{pack.DisplayName}' — tra cứu offline ngay lập tức.";
         }
         catch (Exception ex)
         {
             LearningBridge.Instance.Logger.Error("dict_download_failed", ex.GetType().Name, engine: pack.Id);
-            StatusText.Text = $"Lỗi tải/nạp '{pack.DisplayName}' (kiểm tra mạng rồi bấm thử lại): {ex.Message}";
+            string shortErr = ToVietnameseErrorSummary(ex);
+            _packErrors[pack.Id] = shortErr;
+            RefreshPacks();
+            StatusText.Text = $"Lỗi tải/nạp '{pack.DisplayName}' ({shortErr}) — chọn gói này rồi bấm 'Tải / Thử lại' để thử lại.";
         }
         finally
         {
@@ -208,5 +244,15 @@ public partial class DictionaryManagerWindow : Window
     private void RefreshButton_Click(object sender, RoutedEventArgs e)
     {
         RefreshPacks();
+    }
+
+    private static string ToVietnameseErrorSummary(Exception ex)
+    {
+        string msg = ex.Message ?? ex.GetType().Name;
+        if (msg.Contains("404", StringComparison.OrdinalIgnoreCase))
+            return "Không tìm thấy file (404)";
+        if (ex is System.Net.Http.HttpRequestException || ex is TaskCanceledException)
+            return "Lỗi kết nối mạng / hết thời gian chờ";
+        return msg.Length > 70 ? msg[..70] + "…" : msg;
     }
 }

@@ -43,8 +43,8 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <WrapPanel Grid.Row="0" Margin="0,0,0,8">
-                <Button x:Name="DownloadAllButton" Content="Tải &amp; nạp tất cả (4 gói, ~32 MB)" FontWeight="SemiBold" Padding="14,6" Margin="0,0,8,4" Click="DownloadAllButton_Click"/>
-                <Button x:Name="DownloadPackButton" Content="Tải &amp; nạp gói đang chọn" Padding="12,6" Margin="0,0,8,4" Click="DownloadPackButton_Click"/>
+                <Button x:Name="DownloadAllButton" Content="Tải &amp; nạp các gói chưa cài" FontWeight="SemiBold" Padding="14,6" Margin="0,0,8,4" Click="DownloadAllButton_Click"/>
+                <Button x:Name="DownloadPackButton" Content="Tải / Thử lại gói đang chọn" Padding="12,6" Margin="0,0,8,4" Click="DownloadPackButton_Click"/>
                 <Button x:Name="ImportLocalFileButton" Content="Nhập từ file cục bộ..." Padding="10,6" Margin="0,0,8,4" Click="ImportLocalFileButton_Click"/>
                 <Button Content="Làm mới" Padding="10,6" Margin="0,0,0,4" Click="RefreshButton_Click"/>
             </WrapPanel>
