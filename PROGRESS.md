@@ -1,29 +1,31 @@
 # Tiến độ Dự án — RSTGameTranslation (Learning Layer)
 
 ## Giai đoạn hiện tại
-**Giai đoạn 4.7 (Nhận diện & tách nhiều bong bóng thoại trong vùng chọn + Gộp/Tách tay + Dịch 1 request) — ĐÃ HOÀN TẤT**.
+**Giai đoạn 4.8 (Nâng cấp gom bong bóng XY-Cut tách cột + Tách Tiêu đề/SFX + Nối từ gạch nối chuẩn + Thứ tự đọc theo cột) — ĐÃ HOÀN TẤT**.
 
 ## Việc đã xong
-- **Giai đoạn 0–4.6**: Audit, Core Foundation (DPAPI, SQLite v4, `ApiBudgetGuard`, `SafeOperationalLogger`, `LearningBridge`, `EngineStatusBadge`), Hồ sơ Xưng hô, Tách từ EN/JA, Từ điển Offline SQLite, `LearningOverlayWindow`, `Fsrs5Scheduler`, `VocabManagerWindow` (`Ctrl+Alt+V`), `FlashcardReviewWindow` (`Ctrl+Alt+R`), đóng gói OneOCR tự động, fallback OneOCR → Windows OCR minh bạch, chống 429 không modal, chế độ Chọn vùng dịch (`Ctrl+Alt+S`), đơn giản hoá 1 luồng chạy nền ở khay hệ thống và prompt dịch thoại truyện tranh tự nhiên.
-- **Nhận diện & tách nhiều bong bóng thoại (`SpeechBubbleGrouper`)**:
-  - **Gom dòng theo toạ độ hộp chữ** (`learning/RST.Learning.Core/RegionTranslate/SpeechBubbleGrouper.cs`): trích xuất hộp chữ từng dòng từ cả OneOCR và Windows OCR (`LearningBridge.cs`), gom các dòng gần nhau & thẳng cột thành từng bong bóng riêng, tách khi có khoảng trống ngang/dọc lớn hoặc lệch cột rõ.
-  - **Nối từ bị gạch nối cuối dòng**: tự động nối các từ ngắt dòng như `DISTR-` + `ACTED` → `DISTRACTED`, `LASCI-` + `VIOUS` → `LASCIVIOUS` trước khi dịch và tách token.
-  - **Thứ tự đọc truyện tranh**: trên xuống dưới, trong cùng hàng thì **Phải → Trái** cho manga Nhật và **Trái → Phải** cho truyện Anh/webtoon; thêm tuỳ chọn **"Hướng đọc truyện"** (`Auto` / `LeftToRight` / `RightToLeft`) trong `ConfigManager.cs` và `SettingsWindow.xaml(.cs)` (`Tab_Language`), mặc định `Auto` suy theo ngôn ngữ nguồn.
-  - **Dịch nhiều bong bóng trong đúng 1 request** (`ComicTranslationPrompt.cs`, `RegionTranslationService.cs`): đánh số `[1] [2] [3]` trong 1 payload duy nhất, yêu cầu tách bản dịch theo từng số, giữ xưng hô nhất quán theo hồ sơ, không gộp thoại, không lời dẫn. Nếu parse theo số thất bại thì fallback hiển thị gộp kèm cảnh báo, **0 request gọi thêm**. Cache theo nội dung + cách gom bong bóng + hướng đọc + phiên bản hồ sơ.
-  - **Popup hiển thị theo từng bong bóng + Sửa tay Gộp/Tách** (`RegionTranslationPopupWindow.xaml(.cs)`): mỗi bong bóng có thẻ riêng đánh số `[1]`, `[2]`, `[3]` kèm bản dịch và câu gốc tách token bấm được của riêng bong bóng đó. Lưu từ lấy đúng câu ngữ cảnh + bản dịch + **ảnh cắt riêng của đúng bong bóng chứa từ**. Có nút **Gộp ↓** (gộp 2 bong bóng kề nhau) và **Tách ✂** (chọn dòng tách); chỉnh gom tốn **0 request** và chỉ dịch lại khi người dùng chủ động bấm **"Dịch lại (1 request)"**.
-- **Kiểm thử bắt buộc (`RST.Learning.Core.Tests`) — 66/66 Passed** (thêm `MultiBubbleGroupingTests.cs` kiểm tra 3 bong bóng cạnh nhau, nối từ `DISTR-`+`ACTED` / `LASCI-`+`VIOUS`, thứ tự đọc Anh LTR và Nhật RTL, 1 request tách từng số, cache theo cách gom, parse fallback 0 request thêm, lưu từ đúng ngữ cảnh bong bóng, gộp/tách tay và bong bóng đơn lẻ).
+- **Giai đoạn 0–4.7**: Audit, Core Foundation (DPAPI, SQLite v4, `ApiBudgetGuard`, `SafeOperationalLogger`, `LearningBridge`, `EngineStatusBadge`), Hồ sơ Xưng hô, Tách từ EN/JA, Từ điển Offline SQLite, `LearningOverlayWindow`, `Fsrs5Scheduler`, `VocabManagerWindow`, `FlashcardReviewWindow`, đóng gói OneOCR tự động, chế độ Chọn vùng dịch (`Ctrl+Alt+S`), đơn giản hoá 1 luồng chạy nền ở khay hệ thống, dịch nhiều bong bóng trong 1 request.
+- **Sửa hồi quy gom bong bóng nhiều cột (`SpeechBubbleGrouper.cs`, `RegionTranslationPopupWindow.xaml.cs`)**:
+  - **Tách Tiêu đề / SFX cỡ chữ lớn trước khi gom thoại**: các dòng có chiều cao `>= 1.38×` chiều cao dòng thoại chuẩn (phân vị 40%) được tách riêng thành `BubbleKind.TitleOrSfx`, không bao giờ bắc cầu gộp nhầm các cột thoại bên dưới. Trên popup hiện nhãn màu tím `Tiêu đề / SFX` kèm nút **Bỏ qua** (0 request).
+  - **Cắt đường trắng đệ quy ưu tiên tách cột (Recursive Projection-Profile XY-Cut)**: cắt theo khe trắng dọc (tách cột ngang trước với ngưỡng `>= 0.55×` chiều cao dòng), sau đó mới cắt theo khe trắng ngang (tách bong bóng xếp chồng với ngưỡng `>= 0.85×` chiều cao dòng), rồi mới gom cụm lá có ràng buộc thẳng tâm cột nghiêm ngặt. Hai bong bóng kề nhau theo chiều ngang không bao giờ bị gộp nhầm.
+  - **Nối từ bị gạch nối chuẩn hoá cả liên dòng và nội dòng**: `DISTR-` + `ACTED` → `DISTRACTED`, `UNDER-` + `STAND` → `UNDERSTAND`, `LASCI-` + `VIOUS` → `LASCIVIOUS` ngay trước khi dịch, tách token và lưu từ; không bao giờ tạo token ghép sai xuyên cột như `UNDERHOW`.
+  - **Quy tắc thứ tự đọc bong bóng (nhất quán theo cột)**:
+    1. Tiêu đề / SFX ở đầu khung đứng trước thoại (hoặc theo vị trí tương ứng nếu nằm dưới cùng).
+    2. Các bong bóng thoại được chia thành tầng hàng ngang (row tier) **chỉ khi** có khe trắng ngang xuyên suốt toàn chiều rộng khung.
+    3. Trong mỗi tầng hàng ngang, các bong bóng thẳng cột dọc (chồng X `>= 35%` bề rộng bong bóng hẹp hơn và lệch tâm `<= 55%` bề rộng bong bóng rộng hơn) được gom chung một cột và **đọc hết cột đó từ trên xuống dưới** trước khi chuyển sang cột kế tiếp theo hướng đọc đã chọn (**Trái → Phải** cho Anh/webtoon, **Phải → Trái** cho manga Nhật). Nhờ đó bong bóng trái dưới luôn đi ngay sau bong bóng trái trên, không bị nhảy xuống cuối.
+- **Kiểm thử bắt buộc (`RST.Learning.Core.Tests`) — 67/67 Passed** (bổ sung test hồi quy `Regression_DiscountNipplesPanel_SeparatesTitleAndFourBubbles_RejoinsHyphens_AndKeepsColumnOrder` dựng đúng bố cục tiêu đề `DISCOUNT NIPPLES` + 4 bong bóng thoại: tách đúng 5 mục không lẫn mảnh, nối đúng `DISTRACTED` / `UNDERSTAND` / `LASCIVIOUS`, không có `UNDERHOW`, đúng thứ tự đọc cả LTR và RTL).
 
 ## Việc đang làm
-- Commit và push bản tách nhiều bong bóng thoại lên `origin/feature/learning-layer`.
+- Commit và push bản sửa hồi quy gom bong bóng lên `origin/feature/learning-layer`.
 
 ## Việc tiếp theo
-- Thoát tiến trình `rst.exe` cũ (đang chạy với quyền Administrator trên khay hệ thống, PID 13524), sau đó chạy `dotnet build RST.csproj -c Release` để cập nhật `app\rst.exe` mới nhất và thử kéo chọn vùng chứa 2–3 bong bóng thoại bằng `Ctrl+Alt+S`.
+- Thoát tiến trình `rst.exe` cũ (PID 24644, đang chạy quyền Administrator dưới khay hệ thống), sau đó chạy `dotnet build RST.csproj -c Release --no-restore` để cập nhật `app\rst.exe` mới nhất và kiểm thử lại khung truyện nhiều bong bóng bằng `Ctrl+Alt+S`.
 
 ## Vấn đề đang vướng
-- Khi build trực tiếp vào `app\`, tiến trình `rst.exe` (PID 13524) đang chạy với quyền Administrator nên shell thường không tắt được, gây lỗi `MSB3027` khoá file `app\RST.Learning.Core.dll`. Đã xác minh build sạch `RST.csproj -c Release` vào thư mục tạm đạt **0 Error(s)** và copy đủ `rst.exe`, `oneocr.dll`, `oneocr.onemodel`, `onnxruntime.dll`.
+- Tiến trình `rst.exe` (PID 24644) chạy quyền Administrator đang khoá `app\RST.Learning.Core.dll` khi copy; đã xác minh build sạch `RST.csproj -c Release` vào thư mục tạm đạt **0 Error(s)** cùng đủ `rst.exe`, `oneocr.dll`, `oneocr.onemodel`, `onnxruntime.dll`.
 
 ## Lệnh build/test gần nhất và kết quả
-- **Lệnh 1 (Core + Multi-Bubble Tests)**: `dotnet test learning\RST.Learning.Core.Tests\RST.Learning.Core.Tests.csproj -c Release --no-restore`
-  - **Kết quả**: **PASSED** — `Total: 66, Passed: 66, Failed: 0, Skipped: 0` (894 ms).
+- **Lệnh 1 (Core + Regression Tests)**: `dotnet test learning\RST.Learning.Core.Tests\RST.Learning.Core.Tests.csproj -c Release --no-restore`
+  - **Kết quả**: **PASSED** — `Total: 67, Passed: 67, Failed: 0, Skipped: 0` (884 ms).
 - **Lệnh 2 (Clean Release Build Verification)**: `dotnet build RST.csproj -c Release --no-restore -p:OutputPath=tempbuild_verify\`
   - **Kết quả**: **SUCCEEDED** — `0 Error(s)`, `EXE=True`, `ONEOCR_DLL=True`, `ONEOCR_MODEL=True`, `ORT=True`.

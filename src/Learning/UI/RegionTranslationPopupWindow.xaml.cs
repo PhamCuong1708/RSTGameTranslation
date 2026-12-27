@@ -40,6 +40,7 @@ public partial class RegionTranslationPopupWindow : Window
     private static readonly SolidColorBrush LearningFg = new(Color.FromRgb(0xB4, 0x53, 0x09));
 
     private static readonly SolidColorBrush BadgeBg = new(Color.FromRgb(0x25, 0x63, 0xEB));
+    private static readonly SolidColorBrush TitleBadgeBg = new(Color.FromRgb(0x7C, 0x3A, 0xED));
 
     private readonly string _ocrEngine;
     private readonly string _sourceLanguageRaw;
@@ -213,13 +214,28 @@ public partial class RegionTranslationPopupWindow : Window
 
             var stack = new StackPanel();
 
-            bool showHeaderRow = _bubbles.Count > 1 || item.Bubble.Lines.Count >= 2;
+            bool isTitleOrSfx = item.Bubble.Kind == BubbleKind.TitleOrSfx;
+            bool showHeaderRow = _bubbles.Count > 1 || item.Bubble.Lines.Count >= 2 || isTitleOrSfx;
             if (showHeaderRow)
             {
                 var headerDock = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
 
                 var actionPanel = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
                 DockPanel.SetDock(actionPanel, Dock.Right);
+
+                if (isTitleOrSfx && _bubbles.Count > 1)
+                {
+                    var dismissBtn = new System.Windows.Controls.Button
+                    {
+                        Content = "Bỏ qua",
+                        FontSize = 10.5,
+                        Padding = new Thickness(6, 1, 6, 1),
+                        Margin = new Thickness(4, 0, 0, 0),
+                        ToolTip = "Ẩn mục Tiêu đề / SFX này khỏi popup (0 request)"
+                    };
+                    dismissBtn.Click += (_, _) => DismissBubble(bubbleIdx);
+                    actionPanel.Children.Add(dismissBtn);
+                }
 
                 if (bubbleIdx < _bubbles.Count - 1)
                 {
@@ -251,18 +267,22 @@ public partial class RegionTranslationPopupWindow : Window
 
                 headerDock.Children.Add(actionPanel);
 
-                if (_bubbles.Count > 1)
+                if (_bubbles.Count > 1 || isTitleOrSfx)
                 {
+                    string badgeText = isTitleOrSfx
+                        ? (_bubbles.Count > 1 ? $"[{bubbleIdx + 1}] Tiêu đề / SFX" : "Tiêu đề / SFX")
+                        : $"[{bubbleIdx + 1}]";
+
                     var badge = new Border
                     {
-                        Background = BadgeBg,
+                        Background = isTitleOrSfx ? TitleBadgeBg : BadgeBg,
                         CornerRadius = new CornerRadius(4),
                         Padding = new Thickness(6, 1, 6, 1),
                         VerticalAlignment = VerticalAlignment.Center,
                         HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
                         Child = new TextBlock
                         {
-                            Text = $"[{bubbleIdx + 1}]",
+                            Text = badgeText,
                             Foreground = Brushes.White,
                             FontSize = 11,
                             FontWeight = FontWeights.Bold
@@ -393,6 +413,24 @@ public partial class RegionTranslationPopupWindow : Window
             card.Child = stack;
             BubblesStackPanel.Children.Add(card);
         }
+    }
+
+    private void DismissBubble(int bubbleIndex)
+    {
+        if (bubbleIndex < 0 || bubbleIndex >= _bubbles.Count)
+            return;
+
+        _bubbles.RemoveAt(bubbleIndex);
+        for (int i = 0; i < _bubbles.Count; i++)
+        {
+            _bubbles[i] = _bubbles[i] with { Index = i + 1, Bubble = _bubbles[i].Bubble with { Index = i + 1 } };
+        }
+
+        _splitPickerBubbleIndex = -1;
+        _selectedBubbleIndex = -1;
+        _selectedToken = null;
+        WordInspectorBorder.Visibility = Visibility.Collapsed;
+        RenderAll();
     }
 
     private void MergeWithNext(int firstIndex)
