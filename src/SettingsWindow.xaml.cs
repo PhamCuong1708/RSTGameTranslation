@@ -223,6 +223,7 @@ namespace RSTGameTranslation
             LanguageCatalog.FillComboBox(sourceLanguageComboBox, includeAuto: true);
             LanguageCatalog.FillComboBox(targetLanguageComboBox, includeAuto: false);
             InitializeHotkeyRows();
+            ApplySingleFlowTabVisibility();
             LocalizationManager.Instance.PropertyChanged += (s, e) => MatchTypeOptions.ForEach(option => option.RefreshText());
             // The list follows changes made anywhere: hotkey selection, profile load, Settings buttons
             MainWindow.Instance.ExcludeRegionsChanged += (s, e) => LoadExcludeRegions();
@@ -246,6 +247,31 @@ namespace RSTGameTranslation
                 this.Hide();      // Just hide the window
                 ToolbarButton.SetState(MainWindow.Instance.settingsButton, ToolbarState.Off);
             };
+        }
+
+        /// <summary>
+        /// Single-flow simplification: hides legacy full-page OCR, ChatBox, Display Results,
+        /// Fixed Area, Audio/Whisper, and Clipboard tabs from the default Settings view so the
+        /// user only sees Provider (Groq/Gemini/Google), TTS, Hotkeys, and Game Profiles.
+        /// </summary>
+        private void ApplySingleFlowTabVisibility()
+        {
+            if (settingsTabControl == null)
+                return;
+
+            // Keep: 0 (Basics header), 1 (Translation Provider), 2 (Language), 5 (Hotkeys),
+            // 10 (Features header), 11 (TTS), 14 (Game Profile).
+            var keptIndices = new HashSet<int> { 0, 1, 2, 5, 10, 11, 14 };
+            for (int i = 0; i < settingsTabControl.Items.Count; i++)
+            {
+                if (settingsTabControl.Items[i] is TabItem tab)
+                {
+                    bool keep = keptIndices.Contains(i) || ReferenceEquals(tab, gameProfileTab);
+                    tab.Visibility = keep ? Visibility.Visible : Visibility.Collapsed;
+                }
+            }
+
+            settingsTabControl.SelectedIndex = 1;
         }
 
         // Reload setting for setting windows

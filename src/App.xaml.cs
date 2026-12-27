@@ -202,38 +202,11 @@ public partial class App : Application
         // Keep the start with Windows task pointing at this rst.exe if the RST folder was moved
         System.Threading.Tasks.Task.Run(StartupManager.RepairIfMoved);
 
-        // Started with Windows: straight to the tray, without the splash screen or the main window
-        if (startedWithWindows && ConfigManager.Instance.IsAutostartMinimizedEnabled())
-        {
-            new ChatBoxWindow();
-            _mainWindow = new MainWindow();
-            LocalizationManager.Instance.CurrentLanguage = ConfigManager.Instance.GetLanguageInterface();
-            _mainWindow.StartInTray();
-            return;
-        }
-
-        // Show splash screen first
-        SplashManager.Instance.ShowSplash();
-
-        // Initialize ChatBoxWindow instance without showing it
-        // This ensures ChatBoxWindow.Instance is available immediately
-        new ChatBoxWindow();
-
-        // Create main window but don't show it yet
+        // Single-flow comic-reading UX: start directly in the system tray with zero splash screen,
+        // zero ChatBoxWindow, zero background OCR, and zero API calls until the user presses Ctrl+Alt+S.
         _mainWindow = new MainWindow();
-
-        // We'll attach the keyboard handlers when the windows are loaded
-        // Each window now has its own Application_KeyDown method attached to PreviewKeyDown
         LocalizationManager.Instance.CurrentLanguage = ConfigManager.Instance.GetLanguageInterface();
-
-        // Add event handler to show main window after splash closes
-        SplashManager.Instance.SplashClosed += (sender, args) =>
-        {
-            _mainWindow?.Show();
-
-            // Attach key handler to other windows once main window is shown
-            AttachKeyHandlersToAllWindows();
-        };
+        _mainWindow.StartInTray();
     }
 
     // Ensure all windows are initialized and loaded

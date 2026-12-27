@@ -342,9 +342,7 @@ public sealed class LearningBridge : IDisposable
 
         string srcName = LanguageCatalog.GetEnglishName(sourceLang);
         string tgtName = LanguageCatalog.GetEnglishName(targetLang);
-        string basePrompt = ConfigManager.Instance.GetLlmPrompt()
-            .Replace("source_language", srcName)
-            .Replace("target_language", tgtName);
+        string basePrompt = ComicTranslationPrompt.Build(srcName, tgtName);
 
         StoryContextBundle bundle = GetActiveStoryBundle();
         var recentPairs = StoryContext.GetRecentDialoguePairs(CurrentSessionId, bundle.Profile.Id, maxCount: 4);

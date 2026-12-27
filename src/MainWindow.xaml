@@ -4,10 +4,11 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:RSTGameTranslation"
+        xmlns:learningUi="clr-namespace:RSTGameTranslation.Learning.UI"
         xmlns:tb="http://www.hardcodet.net/taskbar"
         mc:Ignorable="d"
         Title="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[App_Title]}"
-        Height="700" Width="1200"
+        Height="430" Width="620"
         WindowStyle="None"
         ResizeMode="CanResizeWithGrip"
         AllowsTransparency="True"
@@ -572,18 +573,14 @@
                         TrayMouseDoubleClick="TrayIcon_Click">
             <tb:TaskbarIcon.ContextMenu>
                 <ContextMenu>
-                    <MenuItem Header="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Tray_OpenMainWindow]}"
-                              FontWeight="Bold" Click="TrayIcon_Click" />
+                    <MenuItem Header="Chọn vùng dịch (Ctrl+Alt+S)" FontWeight="Bold" Click="TrayRegionTranslate_Click" />
                     <Separator />
-                    <MenuItem Header="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Btn_Start]}" Click="TrayStartStop_Click" />
-                    <MenuItem Header="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Btn_Overlay]}" Click="TrayOverlay_Click" />
-                    <Separator />
-                    <MenuItem Header="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Btn_Settings]}" Click="TraySettings_Click" />
-                    <MenuItem Header="Chọn vùng dịch (Ctrl+Alt+S)" Click="TrayRegionTranslate_Click" />
-                    <MenuItem Header="Chế độ Học (Ctrl+Alt+H)" Click="TrayLearningMode_Click" />
-                    <MenuItem Header="Danh sách Từ vựng (Ctrl+Alt+V)" Click="TrayVocabManager_Click" />
+                    <MenuItem Header="Kho từ vựng (Ctrl+Alt+V)" Click="TrayVocabManager_Click" />
                     <MenuItem Header="Ôn Flashcard FSRS (Ctrl+Alt+R)" Click="TrayFlashcardReview_Click" />
                     <MenuItem Header="Hồ sơ Xưng hô &amp; Tên riêng..." Click="TrayStoryProfile_Click" />
+                    <Separator />
+                    <MenuItem Header="Cài đặt Provider (Groq / Gemini / Google)..." Click="TraySettings_Click" />
+                    <MenuItem Header="Mở bảng trạng thái" Click="TrayIcon_Click" />
                     <Separator />
                     <MenuItem Header="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Btn_Exit]}" Click="TrayExit_Click" />
                 </ContextMenu>
@@ -682,7 +679,7 @@
                      (4) where results show, then the one primary action (Start) and the system windows.
                      Buttons with a state use ToolbarToggleButton; code sets local:ToolbarButton.State
                      instead of a color. -->
-                <Border Grid.Row="1" Background="{DynamicResource SurfaceBrush}"
+                <Border x:Name="LegacyToolbarBorder" Grid.Row="1" Visibility="Collapsed" Background="{DynamicResource SurfaceBrush}"
                         BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
                     <!-- Groups wrap like a WrapPanel, and each row is stretched to the full width.
                          Right/bottom margins are smaller because every group adds 8 on those sides. -->
@@ -1049,9 +1046,37 @@
                     </local:JustifiedWrapPanel>
                 </Border>
                 
-                <!-- ========== MAIN CONTENT ========== -->
+                <!-- ========== MAIN CONTENT (Single-Flow Compact Home) ========== -->
                 <Grid Name="OverlayContent" Grid.Row="2">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16">
+                    <!-- Compact single-flow view: Ready status + shortcuts + Provider/Vocab/Flashcard/Story Profile -->
+                    <StackPanel x:Name="CompactHomePanel" Margin="18,16">
+                        <TextBlock Text="Sẵn sàng — Chế độ Chọn vùng dịch truyện tranh"
+                                   FontSize="16" FontWeight="Bold" Foreground="{DynamicResource TextBrush}" Margin="0,0,0,4"/>
+                        <TextBlock Text="App chạy gọn dưới khay hệ thống, không OCR nền và không gọi API khi bạn đọc bình thường."
+                                   FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                        <learningUi:EngineStatusBadge Margin="0,0,0,12"/>
+
+                        <Border Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="Phím tắt toàn cục:" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <TextBlock FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"
+                                           Text="• Ctrl+Alt+S : Kéo chọn vùng dịch ngay trên trình duyệt (Esc hoặc bấm ngoài để đóng popup)&#x0a;• Ctrl+Alt+V : Mở kho từ vựng (tìm kiếm, TTS, xuất CSV/Anki)&#x0a;• Ctrl+Alt+R : Ôn Flashcard FSRS-5 (Space lật, 1–4 đánh giá)"/>
+                            </StackPanel>
+                        </Border>
+
+                        <WrapPanel>
+                            <Button Content="Chọn vùng dịch (Ctrl+Alt+S)" Padding="14,7" Margin="0,0,8,8" FontWeight="SemiBold" Click="TrayRegionTranslate_Click"/>
+                            <Button Content="Cài đặt Provider" Padding="12,7" Margin="0,0,8,8" Click="TraySettings_Click"/>
+                            <Button Content="Kho từ vựng" Padding="12,7" Margin="0,0,8,8" Click="TrayVocabManager_Click"/>
+                            <Button Content="Ôn Flashcard" Padding="12,7" Margin="0,0,8,8" Click="TrayFlashcardReview_Click"/>
+                            <Button Content="Hồ sơ Xưng hô" Padding="12,7" Margin="0,0,0,8" Click="TrayStoryProfile_Click"/>
+                        </WrapPanel>
+                    </StackPanel>
+
+                    <!-- Legacy full-page / chatbox / fixed-area view hidden by default -->
+                    <ScrollViewer x:Name="LegacyMainScrollViewer" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16">
                         <StackPanel>
                             <!-- Status Badges Row -->
                             <WrapPanel Margin="0,0,0,16">

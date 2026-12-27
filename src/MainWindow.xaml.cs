@@ -4674,21 +4674,10 @@ namespace RSTGameTranslation
         private bool _trayHintShown;
 
         // The close button, Alt+F4 and "Close window" on the taskbar all come here.
-        // Other ways out (tray Exit, restart, update, reset) close the app directly.
+        // Single-flow mode: closing the compact status window keeps the app quietly in the tray.
         private void HandleUserCloseRequest()
         {
-            CloseButtonAction action = ConfigManager.Instance.GetCloseButtonAction();
-            if (action == CloseButtonAction.Ask)
-            {
-                action = CloseChoiceDialog.Ask(this);
-                if (action == CloseButtonAction.Ask)
-                    return; // cancelled
-            }
-
-            if (action == CloseButtonAction.MinimizeToTray)
-                HideToTray();
-            else
-                ExitApplication();
+            HideToTray();
         }
 
         private void HideToTray()
