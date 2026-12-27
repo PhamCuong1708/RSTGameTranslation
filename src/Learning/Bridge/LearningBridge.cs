@@ -306,12 +306,12 @@ public sealed class LearningBridge : IDisposable
         }
         catch { }
 
-        // Run local OCR ONLY on the captured region
-        string ocrText = string.Empty;
+        // Run local OCR ONLY on the captured region, keeping line bounding boxes for multi-bubble grouping
+        var lineBoxes = new List<OcrLineBox>();
         if (string.Equals(effectiveOcr, "Windows OCR", StringComparison.OrdinalIgnoreCase))
         {
             var winLines = await WindowsOCRManager.Instance.GetOcrLinesFromBitmapAsync(bmp, sourceLang);
-            ocrText = string.Join(" ", winLines.Select(l => l.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
+            ExtractWindowsOcrBoxes(winLines, lineBoxes);
         }
         else
         {
@@ -319,7 +319,7 @@ public sealed class LearningBridge : IDisposable
             if (OneOCRManager.Instance.IsPipelineReady)
             {
                 var lines = await OneOCRManager.Instance.GetOcrLinesFromBitmapAsync(bmp);
-                ocrText = string.Join(" ", lines.Select(l => l.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
+                ExtractOneOcrBoxes(lines, lineBoxes);
             }
             else
             {
@@ -327,22 +327,46 @@ public sealed class LearningBridge : IDisposable
                 effectiveOcr = "Windows OCR (Fallback)";
                 ReportFallback("OneOCR", "Windows OCR", $"OneOCR lỗi ({reason}), chuyển sang Windows OCR");
                 var winLines = await WindowsOCRManager.Instance.GetOcrLinesFromBitmapAsync(bmp, sourceLang);
-                ocrText = string.Join(" ", winLines.Select(l => l.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
+                ExtractWindowsOcrBoxes(winLines, lineBoxes);
             }
         }
 
-        if (string.IsNullOrWhiteSpace(ocrText))
+        ReadingDirection configuredDir = SpeechBubbleGrouper.ParseDirection(ConfigManager.Instance.GetComicReadingDirection());
+        IReadOnlyList<SpeechBubble> bubbles = SpeechBubbleGrouper.GroupAndSort(lineBoxes, configuredDir, sourceLang);
+
+        if (bubbles.Count == 0)
         {
             var empty = new RegionTranslationResult(
                 string.Empty, string.Empty, primaryService, primaryModel,
                 FromCache: false, UsedFallback: false, FallbackFromProvider: null,
-                WarningMessage: "Không nhận diện được chữ trong vùng vừa chọn.", BlockedByBudget: false);
+                WarningMessage: "Không nhận diện được chữ trong vùng vừa chọn.", BlockedByBudget: false,
+                Bubbles: Array.Empty<TranslatedBubble>());
             return (effectiveOcr, sourceLang, empty, cropPng);
         }
 
+        var result = await RetranslateBubblesAsync(bubbles, sourceLang);
+        return (effectiveOcr, sourceLang, result, cropPng);
+    }
+
+    /// <summary>
+    /// Translates an explicit list of speech bubbles (either auto-grouped or manually merged/split by user)
+    /// in ONE single API request (0 requests if cached).
+    /// </summary>
+    public async System.Threading.Tasks.Task<RegionTranslationResult> RetranslateBubblesAsync(
+        IReadOnlyList<SpeechBubble> bubbles,
+        string sourceLang)
+    {
+        Initialize();
+
+        string targetLang = ConfigManager.Instance.GetTargetLanguage();
+        string primaryService = ConfigManager.Instance.GetCurrentTranslationService();
+        string primaryModel = ConfigManager.Instance.GetCurrentTranslationModel();
+        ReadingDirection configuredDir = SpeechBubbleGrouper.ParseDirection(ConfigManager.Instance.GetComicReadingDirection());
+        ReadingDirection effectiveDir = SpeechBubbleGrouper.ResolveDirection(configuredDir, sourceLang);
+
         string srcName = LanguageCatalog.GetEnglishName(sourceLang);
         string tgtName = LanguageCatalog.GetEnglishName(targetLang);
-        string basePrompt = ComicTranslationPrompt.Build(srcName, tgtName);
+        string basePrompt = ComicTranslationPrompt.Build(srcName, tgtName, bubbles.Count);
 
         StoryContextBundle bundle = GetActiveStoryBundle();
         var recentPairs = StoryContext.GetRecentDialoguePairs(CurrentSessionId, bundle.Profile.Id, maxCount: 4);
@@ -350,10 +374,11 @@ public sealed class LearningBridge : IDisposable
         ITranslationService primarySvc = TranslationServiceFactory.CreateService(primaryService);
         ITranslationService googleFreeSvc = new GoogleTranslateService();
 
-        var result = await RegionTranslate.TranslateRegionAsync(
-            sourceText: ocrText,
+        var result = await RegionTranslate.TranslateBubblesAsync(
+            bubbles: bubbles,
             sourceLanguage: srcName,
             targetLanguage: tgtName,
+            readingDirection: effectiveDir,
             primaryService: primaryService,
             primaryModel: primaryModel,
             basePrompt: basePrompt,
@@ -369,7 +394,49 @@ public sealed class LearningBridge : IDisposable
             ReportFallback(result.FallbackFromProvider, result.EffectiveProvider, "Provider chính lỗi/quota — không đảm bảo nhất quán xưng hô");
         }
 
-        return (effectiveOcr, sourceLang, result, cropPng);
+        return result;
+    }
+
+    private static void ExtractOneOcrBoxes(List<OneOCRManager.Line> lines, List<OcrLineBox> dest)
+    {
+        foreach (var l in lines)
+        {
+            if (string.IsNullOrWhiteSpace(l.Text))
+                continue;
+
+            double minX = Math.Min(Math.Min(l.X1, l.X2), Math.Min(l.X3, l.X4));
+            double maxX = Math.Max(Math.Max(l.X1, l.X2), Math.Max(l.X3, l.X4));
+            double minY = Math.Min(Math.Min(l.Y1, l.Y2), Math.Min(l.Y3, l.Y4));
+            double maxY = Math.Max(Math.Max(l.Y1, l.Y2), Math.Max(l.Y3, l.Y4));
+            dest.Add(new OcrLineBox(l.Text.Trim(), minX, minY, Math.Max(1, maxX - minX), Math.Max(1, maxY - minY)));
+        }
+    }
+
+    private static void ExtractWindowsOcrBoxes(List<Windows.Media.Ocr.OcrLine> lines, List<OcrLineBox> dest)
+    {
+        foreach (var l in lines)
+        {
+            if (string.IsNullOrWhiteSpace(l.Text))
+                continue;
+
+            if (l.Words == null || l.Words.Count == 0)
+            {
+                dest.Add(new OcrLineBox(l.Text.Trim(), 0, dest.Count * 24, 100, 20));
+                continue;
+            }
+
+            double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+            foreach (var w in l.Words)
+            {
+                var r = w.BoundingRect;
+                if (r.X < minX) minX = r.X;
+                if (r.Y < minY) minY = r.Y;
+                if (r.X + r.Width > maxX) maxX = r.X + r.Width;
+                if (r.Y + r.Height > maxY) maxY = r.Y + r.Height;
+            }
+
+            dest.Add(new OcrLineBox(l.Text.Trim(), minX, minY, Math.Max(1, maxX - minX), Math.Max(1, maxY - minY)));
+        }
     }
 
     public LearningSnapshot? GetLatestSnapshot()

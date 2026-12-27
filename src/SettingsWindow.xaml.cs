@@ -2006,6 +2006,39 @@ namespace RSTGameTranslation
                 sourceLanguageComboBox.SelectedItem = sourceItem;
             if (MainWindow.FindLanguageItem(targetLanguageComboBox, target) is ComboBoxItem targetItem)
                 targetLanguageComboBox.SelectedItem = targetItem;
+
+            SelectComicReadingDirectionFromConfig();
+        }
+
+        private void SelectComicReadingDirectionFromConfig()
+        {
+            if (comicReadingDirectionComboBox == null)
+                return;
+
+            string dir = ConfigManager.Instance.GetComicReadingDirection();
+            foreach (object item in comicReadingDirectionComboBox.Items)
+            {
+                if (item is ComboBoxItem cbi &&
+                    string.Equals(cbi.Tag?.ToString(), dir, StringComparison.OrdinalIgnoreCase))
+                {
+                    comicReadingDirectionComboBox.SelectedItem = cbi;
+                    return;
+                }
+            }
+
+            if (comicReadingDirectionComboBox.Items.Count > 0)
+                comicReadingDirectionComboBox.SelectedIndex = 0;
+        }
+
+        private void ComicReadingDirectionComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isInitializing)
+                return;
+
+            if (sender is ComboBox cb && cb.SelectedItem is ComboBoxItem cbi && cbi.Tag is string tag)
+            {
+                ConfigManager.Instance.SetComicReadingDirection(tag);
+            }
         }
 
         // Mirror a TTS on/off change made on the MainWindow toolbar without re-running the change handler

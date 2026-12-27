@@ -2461,6 +2461,22 @@ namespace RSTGameTranslation
             }
         }
 
+        private const string COMIC_READING_DIRECTION = "ComicReadingDirection";
+
+        public string GetComicReadingDirection()
+        {
+            return GetValue(COMIC_READING_DIRECTION, "Auto");
+        }
+
+        public void SetComicReadingDirection(string direction)
+        {
+            if (!string.IsNullOrWhiteSpace(direction))
+            {
+                _configValues[COMIC_READING_DIRECTION] = direction.Trim();
+                SaveConfig();
+            }
+        }
+
         // Get/Set language interface
         public string GetLanguageInterface()
         {

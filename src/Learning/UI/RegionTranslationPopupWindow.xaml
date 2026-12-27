@@ -7,8 +7,8 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
-        Width="420"
-        MaxHeight="480"
+        Width="440"
+        MaxHeight="560"
         SizeToContent="Height"
         PreviewKeyDown="Window_PreviewKeyDown"
         Deactivated="Window_Deactivated">
@@ -17,16 +17,16 @@
             BorderThickness="1.5"
             CornerRadius="8"
             Padding="12">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="456">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="536">
             <StackPanel>
-                <!-- Compact provider/cache status line (no redundant toolbar) -->
+                <!-- Compact provider/cache/bubble-count status line -->
                 <TextBlock x:Name="EngineHeaderText"
                            FontSize="11"
                            Foreground="{DynamicResource MutedBrush}"
                            Margin="0,0,0,6"
                            Text="Groq"/>
 
-                <!-- Fallback / Group B Warning Banner (shown only when fallback or Group B is active) -->
+                <!-- Fallback / Parse-Fallback / Group B Warning Banner -->
                 <Border x:Name="WarningBanner"
                         Visibility="Collapsed"
                         Background="#28B45309"
@@ -42,17 +42,48 @@
                                TextWrapping="Wrap"/>
                 </Border>
 
-                <!-- Natural Vietnamese Translation -->
-                <Border Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
-                    <TextBlock x:Name="TranslationText" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" Text="Đang dịch..."/>
+                <!-- Manual Merge/Split Re-translate Bar (shown ONLY after user edits bubble grouping) -->
+                <Border x:Name="RetranslateBanner"
+                        Visibility="Collapsed"
+                        Background="#223B82F6"
+                        BorderBrush="{DynamicResource AccentBrush}"
+                        BorderThickness="1"
+                        CornerRadius="5"
+                        Padding="8,5"
+                        Margin="0,0,0,8">
+                    <DockPanel LastChildFill="True">
+                        <Button x:Name="RetranslateButton"
+                                DockPanel.Dock="Right"
+                                Content="Dịch lại (1 request)"
+                                FontSize="11"
+                                FontWeight="SemiBold"
+                                Padding="10,4"
+                                Click="RetranslateButton_Click"/>
+                        <TextBlock x:Name="RetranslateHintText"
+                                   VerticalAlignment="Center"
+                                   FontSize="11"
+                                   Margin="0,0,8,0"
+                                   TextWrapping="Wrap"
+                                   Text="Đã chỉnh gom bong bóng (0 request). Bấm để dịch lại."/>
+                    </DockPanel>
                 </Border>
 
-                <!-- Clickable Tokenized Source Text (Unknown=Blue, Learning=Yellow, Known/Ignored=None) -->
-                <Border Background="{DynamicResource Surface2Brush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,6">
-                    <WrapPanel x:Name="TokensWrapPanel"/>
+                <!-- Combined translation fallback box (only shown if multi-bubble parse fell back to 1 block) -->
+                <Border x:Name="CombinedFallbackBorder"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource Surface2Brush}"
+                        BorderBrush="{DynamicResource BorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="10,8"
+                        Margin="0,0,0,8">
+                    <TextBlock x:Name="CombinedFallbackText" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
                 </Border>
 
-                <!-- Inline Word Inspector (shown ONLY after clicking a word) -->
+                <!-- Per-bubble cards (translation + clickable color-coded source tokens + merge/split) -->
+                <StackPanel x:Name="BubblesStackPanel"/>
+
+                <!-- Inline Word Inspector (shown ONLY after clicking a word in any bubble) -->
                 <Border x:Name="WordInspectorBorder"
                         Visibility="Collapsed"
                         Background="{DynamicResource BgBrush}"
@@ -60,7 +91,7 @@
                         BorderThickness="1"
                         CornerRadius="6"
                         Padding="8"
-                        Margin="0,2,0,4">
+                        Margin="0,4,0,4">
                     <StackPanel>
                         <TextBlock x:Name="SelectedWordTitle" FontSize="14" FontWeight="Bold" TextWrapping="Wrap"/>
                         <TextBlock x:Name="SelectedWordMeta" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,1,0,5" TextWrapping="Wrap"/>
@@ -77,6 +108,7 @@
                 <TextBlock x:Name="FooterHintText"
                            FontSize="10"
                            Foreground="{DynamicResource MutedBrush}"
+                           Margin="0,2,0,0"
                            Text="Bấm từ để tra &amp; lưu • Esc hoặc bấm ra ngoài để đóng"/>
             </StackPanel>
         </ScrollViewer>

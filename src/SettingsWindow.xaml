@@ -957,6 +957,18 @@
                                         Click="CheckLanguagePackButton_Click">
                                     <TextBlock Text="{Binding Source={x:Static local:LocalizationManager.Instance}, Path=Strings[Btn_Check]}"/>
                                 </Button>
+
+                                <!-- Comic Reading Direction (Region Translate Multi-Bubble Order) -->
+                                <TextBlock Text="Hướng đọc truyện:" Grid.Row="3" Grid.Column="0"
+                                           VerticalAlignment="Center" Margin="0,8,10,0"
+                                           ToolTip="Thứ tự đọc các bong bóng thoại khi chọn vùng nhiều bong bóng."/>
+                                <ComboBox x:Name="comicReadingDirectionComboBox" Grid.Row="3" Grid.Column="1"
+                                          Margin="0,8,0,0"
+                                          SelectionChanged="ComicReadingDirectionComboBox_SelectionChanged">
+                                    <ComboBoxItem Content="Tự động theo ngôn ngữ (Nhật: Phải → Trái, Anh: Trái → Phải)" Tag="Auto"/>
+                                    <ComboBoxItem Content="Trái → Phải (Truyện Anh / Webtoon)" Tag="LeftToRight"/>
+                                    <ComboBoxItem Content="Phải → Trái (Manga Nhật)" Tag="RightToLeft"/>
+                                </ComboBox>
                             </Grid>
                         </GroupBox>
 
