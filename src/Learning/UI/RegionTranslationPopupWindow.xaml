@@ -114,7 +114,7 @@
                 </Border>
 
                 <!-- Per-bubble cards (Title/SFX first if present, then [1] [2] [3] [4] in RTL reading order) -->
-                <StackPanel x:Name="BubblesStackPanel"/>
+                <StackPanel x:Name="BubblesStackPanel" Margin="0,6,0,0"/>
 
                 <!-- Inline Word Inspector (shown ONLY after clicking a word in any bubble) -->
                 <Border x:Name="WordInspectorBorder"

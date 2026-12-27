@@ -41,6 +41,7 @@ public static class ComicTranslationPrompt
             2. Keep each bubble strictly separate by its number/id (region_0, region_1, ...). NEVER merge dialogue from different bubbles together, and NEVER add any commentary or explanations.
             3. Normalize ALL-CAPS comic lettering into natural sentence case unless shouting is clearly intended, and silently fix minor OCR typos using context. For proper nouns/names in ALL CAPS (e.g. "PAISEN'S"), ALWAYS use clean Title Case ("Paisen", NEVER weird mid-word capitals like "PaiseN").
             4. Keep pronouns and tone consistent across all bubbles and strictly obey any [STORY CONSISTENCY RULES] appended below.
+            5. For [TITLE] blocks, translate cleanly as a comic chapter/panel title WITHOUT adding any [Âm thanh] or [SFX] prefix. Only add sound-effect style for genuine [SFX] blocks.
 
             Output format:
             - Return ONLY a valid JSON object with no markdown fences and no commentary, preserving every id ("region_0" .. "region_{{bubbleCount - 1}}"):

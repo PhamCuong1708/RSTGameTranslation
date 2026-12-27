@@ -277,18 +277,18 @@ public sealed class MultiBubbleGroupingTests : IDisposable
             // Wide large-font title outside bubbles
             new("DISCOUNT NIPPLES", 215, 6, 440, 34),
 
-            // Left-Top bubble (X ~ 20..170, Y ~ 62..154) with emphasized "NOW" (H=22) + "DISTR--" / "ACTED"
+            // Left-Top bubble (X ~ 20..170, Y ~ 62..162) with emphasized "NOW" (H=22) + "DISTR--" / "ACTED"
             new("NOW", 65, 62, 52, 22),
             new("THERE,", 55, 86, 72, 16),
             new("NO NEED TO", 32, 106, 120, 16),
             new("GET DISTR--", 38, 126, 114, 16),
             new("ACTED", 60, 146, 68, 16),
 
-            // Left-Bottom bubble (X ~ 18..175, Y ~ 196..272 — clear vertical gap > 1.35*16)
-            new("WE'RE TALKING", 25, 196, 145, 16),
-            new("ABOUT PAISEN'S", 20, 216, 155, 16),
-            new("PEEPING", 55, 236, 82, 16),
-            new("INCIDENT, HMN?", 22, 256, 150, 16),
+            // Left-Bottom bubble (X ~ 18..175, Y ~ 180..256 — realistic ~18px gap = 1.12x H)
+            new("WE'RE TALKING", 25, 180, 145, 16),
+            new("ABOUT PAISEN'S", 20, 200, 155, 16),
+            new("PEEPING", 55, 220, 82, 16),
+            new("INCIDENT, HMN?", 22, 240, 150, 16),
 
             // Middle bubble (X ~ 230..398, Y ~ 72..168)
             new("NO WAIT, THERE'S", 232, 72, 162, 16),
@@ -298,19 +298,26 @@ public sealed class MultiBubbleGroupingTests : IDisposable
             new("COUNCIL?", 268, 152, 92, 16),
 
             // Right double-lobe bubble (X ~ 460..665, Y ~ 68..164) with TWO parallel sub-columns (gap = 8px)
-            // Includes real-world OCR artifact "LASCI /--" + "VIOUS"
-            new("Iyaa~ A MAN'S", 543, 68, 122, 16),
-            new("HEART IS REALLY", 543, 88, 122, 16),
+            // Includes real-world OCR artifacts: "LASCI /--" + "VIOUS" AND stray heart/stroke digits "1", "3"
+            new("1", 535, 72, 8, 12),
+            new("Iyaa~ 1 A MAN'S", 543, 68, 122, 16),
+            new("HEART 3 IS REALLY", 543, 88, 122, 16),
             new("EASY TO UNDER- -", 543, 108, 122, 16),
             new("STAND", 575, 128, 66, 16),
+            new("3", 455, 112, 8, 12),
             new("OH MY", 460, 88, 75, 16),
             new("HOW", 468, 108, 67, 16),
             new("LASCI /--", 462, 128, 73, 16),
             new("VIOUS", 464, 148, 71, 16),
         };
 
+        var knownDict = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "distracted", "understand", "lascivious"
+        };
+
         // Default manga reading order (Auto -> RightToLeft even for English source!)
-        var rtl = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.Auto, "en");
+        var rtl = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.Auto, "en", w => knownDict.Contains(w));
 
         // Title/SFX MUST appear FIRST (unnumbered, Index = 0), followed by [1..4] dialogue bubbles
         Assert.Equal(5, rtl.Count);
@@ -328,19 +335,23 @@ public sealed class MultiBubbleGroupingTests : IDisposable
         Assert.Equal("NOW THERE, NO NEED TO GET DISTRACTED", dialogues[2].Text);
         Assert.Equal("WE'RE TALKING ABOUT PAISEN'S PEEPING INCIDENT, HMN?", dialogues[3].Text);
 
-        // No single-word shattered bubbles ("NOW", "UNDERSTAND", "STAND", "ACTED") and no "UNDERHOW"
+        // No single-word shattered bubbles, no "UNDERHOW", no monster "UNDERLASCISTANDVIOUS", no stray "1"/"3"
         Assert.All(dialogues, b =>
         {
             Assert.True(b.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 4, $"Unexpected tiny bubble: '{b.Text}'");
             Assert.DoesNotContain("UNDERHOW", b.Text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("UNDERLASCISTANDVIOUS", b.Text, StringComparison.OrdinalIgnoreCase);
         });
 
-        // Display-token layer check (EnglishRuleTokenizer): all 3 hyphenated words render as ONE single chip each
+        // Display-token layer check (EnglishRuleTokenizer): all 3 hyphenated words render as ONE single chip each, zero stray digits
         var tokenizer = new EnglishRuleTokenizer();
 
-        var rightTokens = tokenizer.Tokenize(dialogues[0].Text).Where(t => t.IsContentWord).ToList();
+        var rightAllTokens = tokenizer.Tokenize(dialogues[0].Text);
+        Assert.DoesNotContain(rightAllTokens, t => t.Surface == "1" || t.Surface == "3");
+        var rightTokens = rightAllTokens.Where(t => t.IsContentWord).ToList();
         Assert.Single(rightTokens, t => t.Surface.Equals("UNDERSTAND", StringComparison.OrdinalIgnoreCase));
         Assert.Single(rightTokens, t => t.Surface.Equals("LASCIVIOUS", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(rightTokens, t => t.Surface.Equals("UNDERLASCISTANDVIOUS", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(rightTokens, t => t.Surface.Equals("UNDER", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(rightTokens, t => t.Surface.Equals("STAND", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(rightTokens, t => t.Surface.Equals("LASCI", StringComparison.OrdinalIgnoreCase));
@@ -353,6 +364,39 @@ public sealed class MultiBubbleGroupingTests : IDisposable
         Assert.DoesNotContain(leftTopTokens, t => t.Surface.Equals("DISTR", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(leftTopTokens, t => t.Surface.Equals("ACTED", StringComparison.OrdinalIgnoreCase));
         Assert.Equal("distract", leftTopTokens.First(t => t.Surface.Equals("DISTRACTED", StringComparison.OrdinalIgnoreCase)).Lemma);
+
+        // Dictionary guard: abnormally long non-dictionary join is REJECTED instead of creating a monster token
+        string guarded = SpeechBubbleGrouper.JoinLinesWithHyphenFix(
+            new[] { "UNDERLASCI-", "STANDVIOUS" },
+            "en",
+            w => knownDict.Contains(w),
+            out bool suspicious);
+        Assert.True(suspicious);
+        Assert.DoesNotContain("UNDERLASCISTANDVIOUS", guarded, StringComparison.OrdinalIgnoreCase);
+
+        // Chapter title uses [TITLE] (NOT [SFX]) and strips any echoed [Âm thanh] prefix
+        var svc = new RegionTranslationService(_budgetGuard);
+        string? capturedPayload = null;
+        var titleResult = svc.TranslateBubblesAsync(
+            bubbles: new[] { rtl[0], dialogues[0] },
+            sourceLanguage: "English",
+            targetLanguage: "Vietnamese",
+            readingDirection: ReadingDirection.RightToLeft,
+            primaryService: "Groq",
+            primaryModel: "llama-3.3-70b-versatile",
+            basePrompt: ComicTranslationPrompt.Build("English", "Vietnamese", 2),
+            storyBundle: null,
+            recentPairs: null,
+            primaryTranslateRawAsync: (json, _) =>
+            {
+                capturedPayload = json;
+                return Task.FromResult<string?>(
+                    """{"text_blocks":[{"id":"region_0","text":"[Âm thanh] Đầu ti giảm giá"},{"id":"region_1","text":"[1] Ôi chao~"}]}""");
+            }).GetAwaiter().GetResult();
+
+        Assert.Contains("[TITLE] DISCOUNT NIPPLES", capturedPayload);
+        Assert.DoesNotContain("[SFX] DISCOUNT NIPPLES", capturedPayload);
+        Assert.Equal("Đầu ti giảm giá", titleResult.Bubbles![0].TranslatedText);
 
         // Direct tokenizer guard: even if raw OCR text with "--", "- -", or "/--" reaches EnglishRuleTokenizer, it emits 1 chip
         var directTokens = tokenizer.Tokenize("GET DISTR-- ACTED, UNDER- - STAND, LASCI /-- VIOUS")

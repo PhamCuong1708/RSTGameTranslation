@@ -332,7 +332,23 @@ public sealed class LearningBridge : IDisposable
         }
 
         ReadingDirection configuredDir = SpeechBubbleGrouper.ParseDirection(ConfigManager.Instance.GetComicReadingDirection());
-        IReadOnlyList<SpeechBubble> bubbles = SpeechBubbleGrouper.GroupAndSort(lineBoxes, configuredDir, sourceLang);
+        Func<string, bool>? isKnownWord = null;
+        string normLang = TokenizerRegistry.NormalizeLanguageCode(sourceLang, string.Empty);
+        if (normLang == "en")
+        {
+            var probe = Dictionary.Lookup("en", "the", "the");
+            if (probe.IsDictionaryInstalled)
+            {
+                isKnownWord = candidate =>
+                {
+                    string lemma = EnglishRuleTokenizer.Lemmatize(candidate);
+                    var hit = Dictionary.Lookup("en", lemma, candidate);
+                    return hit.Entries.Count > 0;
+                };
+            }
+        }
+
+        IReadOnlyList<SpeechBubble> bubbles = SpeechBubbleGrouper.GroupAndSort(lineBoxes, configuredDir, sourceLang, isKnownWord);
 
         if (bubbles.Count == 0)
         {

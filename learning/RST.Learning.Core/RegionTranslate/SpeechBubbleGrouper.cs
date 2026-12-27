@@ -41,44 +41,54 @@ public sealed record OcrLineBox(
 /// <summary>
 /// A grouped comic speech bubble / dialogue block (or separated Title/SFX block).
 /// Dialogue bubbles are numbered 1..N in reading order; Title/SFX blocks use Index = 0
-/// so they never pollute dialogue numbering.
+/// and appear FIRST when included in the selection.
 /// </summary>
 public sealed record SpeechBubble(
     int Index,
     IReadOnlyList<OcrLineBox> Lines,
     string Text,
     RectD Bounds,
-    BubbleKind Kind = BubbleKind.Dialogue);
+    BubbleKind Kind = BubbleKind.Dialogue,
+    bool HasSuspiciousHyphenSplit = false);
 
 /// <summary>
 /// Groups OCR line boxes inside a dragged comic region into cohesive speech bubbles:
-/// 1. Separates ONLY genuinely oversized &amp; spatially isolated Title/SFX lines (&gt;= 1.65x baseline
-///    height with no adjacent dialogue line) so emphasized words like "NOW" inside a bubble are
-///    never ripped out as Title/SFX.
-/// 2. Applies recursive projection-profile XY-Cut with conservative inter-bubble thresholds
-///    (column gap &gt;= 1.15x H, row gap &gt;= 1.35x H) so distinct bubbles split cleanly without
-///    shattering lines inside the same bubble.
-/// 3. Absorbs single-word orphans (e.g. "NOW", "STAND", "ACTED") back into their parent bubble.
-/// 4. Orders lines inside 2-column double-lobe bubbles column-by-column in reading direction
-///    (Right sub-column first for RightToLeft), then rejoins hyphenated words (DISTR- + ACTED,
-///    UNDER- + STAND, LASCI- + VIOUS) strictly within each bubble.
-/// 5. Numbers ONLY dialogue bubbles 1..N in comic reading order (default Right-to-Left, top-to-bottom);
-///    Title/SFX blocks remain unnumbered (Index = 0) at the end so [1] is always the first dialogue bubble.
+/// 1. Filters standalone OCR noise lines (stray single digits "1", "3" from hearts/artwork strokes).
+/// 2. Separates ONLY genuinely oversized &amp; spatially isolated Title/SFX lines (&gt;= 1.65x baseline
+///    height) and places them FIRST with Index = 0 (unnumbered).
+/// 3. Applies recursive projection-profile XY-Cut (column gap &gt;= 1.15x H, row gap &gt;= 0.95x H)
+///    + cohesive leaf clustering (maxVGap = 0.88x H) + single-word orphan absorption so Left-Top
+///    and Left-Bottom split cleanly into [3] and [4] while lines inside one bubble stay together.
+/// 4. Inside each bubble, splits parallel sub-columns FIRST, sorts lines top-to-bottom WITHIN each
+///    sub-column, rejoins hyphens STRICTLY WITHIN each sub-column (validated against offline
+///    dictionary to prevent monster tokens like UNDERLASCISTANDVIOUS), and then concatenates
+///    sub-columns in reading order (Right sub-column first for RightToLeft).
 /// </summary>
 public static class SpeechBubbleGrouper
 {
     private static readonly Regex TrailingHyphenRegex = new(@"[\p{L}]\s*(?:[/\\]?\s*[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s*)+$", RegexOptions.Compiled);
     private static readonly Regex LeadingLetterRegex = new(@"^[\p{L}]", RegexOptions.Compiled);
+    private static readonly Regex LeadingWordRegex = new(@"^([\p{L}]+)", RegexOptions.Compiled);
+    private static readonly Regex TrailingWordBeforeHyphenRegex = new(@"([\p{L}]+)\s*(?:[/\\]?\s*[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s*)+$", RegexOptions.Compiled);
     private static readonly Regex IntraLineSpacedHyphenRegex = new(
         @"([\p{L}]{2,})(?:\s*[/\\]\s*[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s*|\s*(?:[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s*){2,}|[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s+|\s+[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s*)([\p{L}]{2,})",
         RegexOptions.Compiled);
+
+    // Standalone OCR noise line (e.g. a single digit "1", "3" or stray stroke "|" "/" from hearts/sparkles)
+    private static readonly Regex StandaloneNoiseLineRegex = new(@"^[\s0-9|/\\~•·\-_.,;:'""`^*]{1,2}$", RegexOptions.Compiled);
+    // Stray single digit embedded between words in a comic line (e.g. "HEART 3 IS", "Iyaa~ 1 A MAN'S")
+    // Does NOT match "Chapter 3", "No. 1", "#1", "$5", "1st", "10", "3:00"
+    private static readonly Regex EmbeddedStrayDigitRegex = new(
+        @"(?<!(?:Chapter|Ch\.?|Vol\.?|No\.?|Part|Episode|Ep\.?|Page|#|[$€£¥])\s*)(?<=[\p{L}~!?.,]\s+)[0-9](?=\s+[\p{L}]|\s*$)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex LeadingStrayDigitRegex = new(@"^[0-9]\s+(?=[\p{L}]{2,})", RegexOptions.Compiled);
+    private static readonly Regex MultiSpaceRegex = new(@"\s{2,}", RegexOptions.Compiled);
 
     public static ReadingDirection ResolveDirection(ReadingDirection configured, string? sourceLanguage)
     {
         if (configured != ReadingDirection.Auto)
             return configured;
 
-        // Manga reading order (Right-to-Left) is the default for comic mode even when translated into English.
         return ReadingDirection.RightToLeft;
     }
 
@@ -99,27 +109,53 @@ public static class SpeechBubbleGrouper
         _ => "Auto"
     };
 
+    /// <summary>
+    /// Removes stray single digits ("1", "3") hallucinated by OCR from hearts/artwork strokes
+    /// inside a sentence containing letters, while preserving real numbers and chapter labels.
+    /// </summary>
+    public static string StripStrayOcrDigits(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return string.Empty;
+
+        string trimmed = text.Trim();
+        if (StandaloneNoiseLineRegex.IsMatch(trimmed))
+            return string.Empty;
+
+        // Only strip embedded stray single digits if the line actually contains letters
+        if (!trimmed.Any(char.IsLetter))
+            return trimmed;
+
+        string cleaned = LeadingStrayDigitRegex.Replace(trimmed, string.Empty);
+        cleaned = EmbeddedStrayDigitRegex.Replace(cleaned, string.Empty);
+        cleaned = MultiSpaceRegex.Replace(cleaned, " ").Trim();
+        return cleaned;
+    }
+
     public static IReadOnlyList<SpeechBubble> GroupAndSort(
         IReadOnlyList<OcrLineBox> rawLines,
         ReadingDirection configuredDirection,
-        string? sourceLanguage)
+        string? sourceLanguage,
+        Func<string, bool>? isKnownWord = null)
     {
         if (rawLines == null || rawLines.Count == 0)
             return Array.Empty<SpeechBubble>();
 
-        var validLines = rawLines
-            .Where(l => !string.IsNullOrWhiteSpace(l.Text))
-            .Select(l => l with { Text = l.Text.Trim(), Width = Math.Max(1, l.Width), Height = Math.Max(1, l.Height) })
-            .ToList();
+        var validLines = new List<OcrLineBox>();
+        foreach (var l in rawLines)
+        {
+            string cleaned = StripStrayOcrDigits(l.Text);
+            if (string.IsNullOrWhiteSpace(cleaned))
+                continue;
+            validLines.Add(l with { Text = cleaned, Width = Math.Max(1, l.Width), Height = Math.Max(1, l.Height) });
+        }
 
         if (validLines.Count == 0)
             return Array.Empty<SpeechBubble>();
 
         double dialogueH = ComputeDialogueBaselineHeight(validLines);
 
-        // Step 1: Separate ONLY genuinely oversized & spatially isolated Title/SFX lines.
-        // A slightly bold word like "NOW" inside a speech bubble has normal dialogue lines immediately
-        // below/above it in the same column, so it MUST stay in dialogueLines.
+        // Step 1: Separate ONLY genuinely oversized & spatially isolated Title/SFX lines
         var titleLines = new List<OcrLineBox>();
         var dialogueLines = new List<OcrLineBox>();
         if (validLines.Count >= 3)
@@ -154,7 +190,7 @@ public static class SpeechBubbleGrouper
             var titleGroups = PartitionByProjectionAndCluster(titleLines, titleH);
             foreach (var grp in titleGroups)
             {
-                unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.TitleOrSfx));
+                unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.TitleOrSfx, isKnownWord));
             }
         }
 
@@ -165,7 +201,7 @@ public static class SpeechBubbleGrouper
             dialogueGroups = AbsorbSingleLineOrphans(dialogueGroups, refinedDialogueH);
             foreach (var grp in dialogueGroups)
             {
-                unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.Dialogue));
+                unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.Dialogue, isKnownWord));
             }
         }
 
@@ -174,8 +210,6 @@ public static class SpeechBubbleGrouper
 
     private static bool IsAttachedToDialogueColumn(OcrLineBox candidate, List<OcrLineBox> normalLines, double dialogueH)
     {
-        // If a normal dialogue line sits immediately above or below this candidate with horizontal overlap
-        // and similar column width (not spanning across multiple columns), it is part of that bubble, not an outer title.
         foreach (var other in normalLines)
         {
             double vGap = Math.Max(0, Math.Max(candidate.Top - other.Bottom, other.Top - candidate.Bottom));
@@ -186,20 +220,17 @@ public static class SpeechBubbleGrouper
             if (hOverlap <= 0)
                 continue;
 
-            // A wide banner title spanning > 1.8x the dialogue line width is NOT a single-bubble line
             if (candidate.Width <= other.Width * 1.75)
                 return true;
         }
         return false;
     }
 
-    /// <summary>
-    /// Manually merges two adjacent bubbles (at index and index + 1) and renumbers dialogue bubbles.
-    /// </summary>
     public static IReadOnlyList<SpeechBubble> MergeAdjacent(
         IReadOnlyList<SpeechBubble> bubbles,
         int firstIndexZeroBased,
-        string? sourceLanguage)
+        string? sourceLanguage,
+        Func<string, bool>? isKnownWord = null)
     {
         if (bubbles == null || firstIndexZeroBased < 0 || firstIndexZeroBased >= bubbles.Count - 1)
             return bubbles ?? Array.Empty<SpeechBubble>();
@@ -215,7 +246,7 @@ public static class SpeechBubbleGrouper
                 BubbleKind mergedKind = (bubbles[i].Kind == BubbleKind.TitleOrSfx && bubbles[i + 1].Kind == BubbleKind.TitleOrSfx)
                     ? BubbleKind.TitleOrSfx
                     : BubbleKind.Dialogue;
-                result.Add(BuildBubble(0, combinedLines, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, mergedKind));
+                result.Add(BuildBubble(0, combinedLines, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, mergedKind, isKnownWord));
                 i++;
             }
             else
@@ -227,15 +258,12 @@ public static class SpeechBubbleGrouper
         return RenumberDialogueBubbles(result);
     }
 
-    /// <summary>
-    /// Manually splits a bubble at splitAtLineIndex (1 .. Lines.Count - 1) into two bubbles
-    /// and renumbers dialogue bubbles.
-    /// </summary>
     public static IReadOnlyList<SpeechBubble> SplitBubbleAtLine(
         IReadOnlyList<SpeechBubble> bubbles,
         int bubbleIndexZeroBased,
         int splitAtLineIndex,
-        string? sourceLanguage)
+        string? sourceLanguage,
+        Func<string, bool>? isKnownWord = null)
     {
         if (bubbles == null || bubbleIndexZeroBased < 0 || bubbleIndexZeroBased >= bubbles.Count)
             return bubbles ?? Array.Empty<SpeechBubble>();
@@ -252,8 +280,8 @@ public static class SpeechBubbleGrouper
         {
             if (i == bubbleIndexZeroBased)
             {
-                result.Add(BuildBubble(0, firstPart, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, target.Kind));
-                result.Add(BuildBubble(0, secondPart, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, target.Kind));
+                result.Add(BuildBubble(0, firstPart, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, target.Kind, isKnownWord));
+                result.Add(BuildBubble(0, secondPart, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, target.Kind, isKnownWord));
             }
             else
             {
@@ -277,12 +305,25 @@ public static class SpeechBubbleGrouper
     }
 
     /// <summary>
-    /// Joins OCR lines within a single bubble, rejoining end-of-line and intra-line hyphenated words
-    /// (e.g., "DISTR-" + "ACTED" -> "DISTRACTED", "UNDER-" + "STAND" -> "UNDERSTAND",
-    /// "LASCI-" + "VIOUS" -> "LASCIVIOUS"). Never creates new bubbles.
+    /// Joins OCR lines strictly within a single vertical sub-column, rejoining hyphenated words
+    /// (including "-", "--", "- -", "/--") and validating against the offline dictionary / length
+    /// guard so monster tokens like "UNDERLASCISTANDVIOUS" are NEVER created.
     /// </summary>
-    public static string JoinLinesWithHyphenFix(IReadOnlyList<string> lines, string? sourceLanguage = null)
+    public static string JoinLinesWithHyphenFix(
+        IReadOnlyList<string> lines,
+        string? sourceLanguage = null,
+        Func<string, bool>? isKnownWord = null)
     {
+        return JoinLinesWithHyphenFix(lines, sourceLanguage, isKnownWord, out _);
+    }
+
+    public static string JoinLinesWithHyphenFix(
+        IReadOnlyList<string> lines,
+        string? sourceLanguage,
+        Func<string, bool>? isKnownWord,
+        out bool hasSuspiciousSplit)
+    {
+        hasSuspiciousSplit = false;
         if (lines == null || lines.Count == 0)
             return string.Empty;
 
@@ -291,7 +332,7 @@ public static class SpeechBubbleGrouper
 
         foreach (string raw in lines)
         {
-            string line = NormalizeIntraLineHyphens((raw ?? string.Empty).Trim());
+            string line = NormalizeIntraLineHyphens(StripStrayOcrDigits(raw), isKnownWord, ref hasSuspiciousSplit);
             if (line.Length == 0)
                 continue;
 
@@ -304,14 +345,26 @@ public static class SpeechBubbleGrouper
             string current = sb.ToString();
             if (TrailingHyphenRegex.IsMatch(current) && LeadingLetterRegex.IsMatch(line))
             {
-                int end = current.Length;
-                while (end > 0 && (char.IsWhiteSpace(current[end - 1]) || IsHyphenOrSlashChar(current[end - 1])))
-                    end--;
-                if (end > 0 && end < current.Length)
+                string leftWord = TrailingWordBeforeHyphenRegex.Match(current).Groups[1].Value;
+                string rightWord = LeadingWordRegex.Match(line).Groups[1].Value;
+                string candidate = leftWord + rightWord;
+
+                if (IsValidHyphenJoin(candidate, isKnownWord))
                 {
-                    sb.Length = end;
-                    sb.Append(line);
-                    continue;
+                    int end = current.Length;
+                    while (end > 0 && (char.IsWhiteSpace(current[end - 1]) || IsHyphenOrSlashChar(current[end - 1])))
+                        end--;
+                    if (end > 0 && end < current.Length)
+                    {
+                        sb.Length = end;
+                        sb.Append(line);
+                        continue;
+                    }
+                }
+                else
+                {
+                    // Suspicious / abnormally long non-dictionary join: keep pieces separate instead of making a monster token
+                    hasSuspiciousSplit = true;
                 }
             }
 
@@ -327,29 +380,56 @@ public static class SpeechBubbleGrouper
             }
         }
 
-        return NormalizeIntraLineHyphens(sb.ToString());
+        return NormalizeIntraLineHyphens(sb.ToString(), isKnownWord, ref hasSuspiciousSplit);
     }
 
-    private static string NormalizeIntraLineHyphens(string text)
+    private static bool IsValidHyphenJoin(string candidate, Func<string, bool>? isKnownWord)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+            return false;
+
+        // Hard sanity cap: English comic words joined across lines are never 18+ chars unless verified in dictionary
+        if (candidate.Length >= 15)
+        {
+            return isKnownWord != null && isKnownWord(candidate);
+        }
+
+        // For 12..14 chars, if dictionary is available and explicitly rejects a non-word, guard against gibberish
+        if (candidate.Length >= 13 && isKnownWord != null && !isKnownWord(candidate))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string NormalizeIntraLineHyphens(string text, Func<string, bool>? isKnownWord, ref bool hasSuspiciousSplit)
     {
         if (string.IsNullOrEmpty(text))
             return string.Empty;
+
+        bool suspicious = hasSuspiciousSplit;
         string prev;
         string curr = text;
         do
         {
             prev = curr;
-            curr = IntraLineSpacedHyphenRegex.Replace(prev, "$1$2");
+            curr = IntraLineSpacedHyphenRegex.Replace(prev, m =>
+            {
+                string candidate = m.Groups[1].Value + m.Groups[2].Value;
+                if (IsValidHyphenJoin(candidate, isKnownWord))
+                    return candidate;
+
+                suspicious = true;
+                return m.Groups[1].Value + " " + m.Groups[2].Value;
+            });
         }
         while (!string.Equals(curr, prev, StringComparison.Ordinal));
+
+        hasSuspiciousSplit = suspicious;
         return curr;
     }
 
-    /// <summary>
-    /// Recursive XY-Cut using conservative inter-bubble whitespace projection profiles
-    /// (column gutters &gt;= 1.15x H first, row gutters &gt;= 1.35x H second), followed by
-    /// cohesive leaf clustering that keeps lines inside a single bubble together.
-    /// </summary>
     private static List<List<OcrLineBox>> PartitionByProjectionAndCluster(List<OcrLineBox> lines, double refH)
     {
         var partitions = new List<List<OcrLineBox>>();
@@ -380,7 +460,7 @@ public static class SpeechBubbleGrouper
             return;
         }
 
-        // 1) Column priority: cut ONLY on genuine inter-bubble vertical whitespace gutters
+        // 1) Column priority: cut on genuine inter-bubble vertical whitespace gutters
         double minColGap = Math.Max(14.0, refH * 1.15);
         if (TryFindWidestProjectionCut(
             lines,
@@ -399,8 +479,9 @@ public static class SpeechBubbleGrouper
             }
         }
 
-        // 2) Row gutter: cut ONLY on genuine inter-bubble horizontal whitespace gutters
-        double minRowGap = Math.Max(14.0, refH * 1.35);
+        // 2) Row gutter: split vertically stacked bubbles (e.g. Left-Top [3] vs Left-Bottom [4])
+        // Normal intra-bubble line spacing is ~0.2-0.55x H; inter-bubble vertical gap is >= 0.95x H.
+        double minRowGap = Math.Max(11.0, refH * 0.95);
         if (TryFindWidestProjectionCut(
             lines,
             l => l.Top,
@@ -464,15 +545,8 @@ public static class SpeechBubbleGrouper
         return false;
     }
 
-    /// <summary>
-    /// Cohesive leaf clustering: keeps all lines of a single speech bubble (including centered
-    /// short top/bottom lines and close double-lobe sub-columns) together while refusing to merge
-    /// across genuine inter-bubble horizontal or vertical gaps.
-    /// </summary>
     private static List<List<OcrLineBox>> ClusterLeafCohesive(List<OcrLineBox> lines, double refH)
     {
-        // Connected components by pairwise proximity inside a bubble:
-        // Two lines belong to the same bubble if they are close vertically AND horizontally close/overlapping.
         int n = lines.Count;
         int[] parent = new int[n];
         for (int i = 0; i < n; i++) parent[i] = i;
@@ -493,7 +567,8 @@ public static class SpeechBubbleGrouper
             if (ra != rb) parent[ra] = rb;
         }
 
-        double maxVGap = Math.Max(12.0, refH * 1.30);
+        // Tight enough to keep Left-Top and Left-Bottom separate, loose enough for intra-bubble spacing
+        double maxVGap = Math.Max(9.0, refH * 0.88);
         double maxSameBubbleHGap = Math.Max(12.0, refH * 1.05);
 
         for (int i = 0; i < n; i++)
@@ -515,13 +590,11 @@ public static class SpeechBubbleGrouper
 
                 if (sameRow)
                 {
-                    // Close side-by-side lines inside the same double-lobe bubble (or same line split by OCR)
                     if (hGap <= maxSameBubbleHGap)
                         Union(i, j);
                 }
                 else
                 {
-                    // Vertically stacked lines inside one bubble: overlap horizontally OR nearly touching
                     if (hOverlap > 0 || hGap <= refH * 0.45)
                         Union(i, j);
                 }
@@ -543,11 +616,6 @@ public static class SpeechBubbleGrouper
         return map.Values.ToList();
     }
 
-    /// <summary>
-    /// Absorbs stray single-line / single-word orphans (e.g. "NOW", "STAND", "ACTED") into their
-    /// nearest parent bubble if vertically close and horizontally aligned, so a single word from a
-    /// bubble never becomes its own standalone item.
-    /// </summary>
     private static List<List<OcrLineBox>> AbsorbSingleLineOrphans(List<List<OcrLineBox>> groups, double refH)
     {
         if (groups.Count <= 1)
@@ -582,7 +650,7 @@ public static class SpeechBubbleGrouper
                     double hOverlap = Math.Min(orphan.Right, tRight) - Math.Max(orphan.Left, tLeft);
                     double hGap = Math.Max(0, Math.Max(orphan.Left - tRight, tLeft - orphan.Right));
 
-                    if (vGap <= refH * 1.45 && (hOverlap > 0 || hGap <= refH * 0.60))
+                    if (vGap <= refH * 0.95 && (hOverlap > 0 || hGap <= refH * 0.55))
                     {
                         double dist = vGap + hGap;
                         if (dist < bestDist)
@@ -612,62 +680,90 @@ public static class SpeechBubbleGrouper
         string? sourceLanguage,
         ReadingDirection direction,
         bool preserveLineOrder = false,
-        BubbleKind kind = BubbleKind.Dialogue)
+        BubbleKind kind = BubbleKind.Dialogue,
+        Func<string, bool>? isKnownWord = null)
     {
-        var orderedLines = preserveLineOrder
-            ? lines.ToList()
-            : OrderLinesInsideBubble(lines, direction);
+        bool suspicious = false;
+        List<OcrLineBox> orderedLines;
+        string joined;
+
+        if (preserveLineOrder)
+        {
+            orderedLines = lines.ToList();
+            joined = JoinLinesWithHyphenFix(orderedLines.Select(l => l.Text).ToList(), sourceLanguage, isKnownWord, out suspicious);
+        }
+        else
+        {
+            // Mandatory order:
+            // 1) Split into vertical sub-columns FIRST
+            // 2) Sort lines top-to-bottom within EACH sub-column
+            // 3) Rejoin hyphens STRICTLY WITHIN each sub-column (never across sub-column boundaries!)
+            // 4) Concatenate sub-column texts in reading order (Right sub-column first for RightToLeft)
+            var subColumns = SplitIntoOrderedSubColumns(lines, direction);
+            orderedLines = subColumns.SelectMany(c => c).ToList();
+
+            var subTexts = new List<string>(subColumns.Count);
+            foreach (var col in subColumns)
+            {
+                string colText = JoinLinesWithHyphenFix(col.Select(l => l.Text).ToList(), sourceLanguage, isKnownWord, out bool colSuspicious);
+                if (colSuspicious)
+                    suspicious = true;
+                if (!string.IsNullOrWhiteSpace(colText))
+                    subTexts.Add(colText);
+            }
+
+            joined = string.Join(" ", subTexts);
+        }
 
         double minX = orderedLines.Min(l => l.Left);
         double minY = orderedLines.Min(l => l.Top);
         double maxX = orderedLines.Max(l => l.Right);
         double maxY = orderedLines.Max(l => l.Bottom);
 
-        string joined = JoinLinesWithHyphenFix(orderedLines.Select(l => l.Text).ToList(), sourceLanguage);
-        return new SpeechBubble(index, orderedLines, joined, new RectD(minX, minY, maxX - minX, maxY - minY), kind);
+        return new SpeechBubble(index, orderedLines, joined, new RectD(minX, minY, maxX - minX, maxY - minY), kind, suspicious);
     }
 
     /// <summary>
-    /// Orders OCR lines within a single bubble using vertical whitespace gutter (projection profile)
-    /// detection first: when a bubble contains two parallel sub-columns (e.g. a double-lobe manga
-    /// bubble), reads the entire Right sub-column top-to-bottom BEFORE the Left sub-column (when
-    /// RightToLeft), never interleaving lines purely by Y.
+    /// Splits lines inside a bubble into ordered vertical sub-columns using vertical whitespace
+    /// gutter detection (and side-by-side pair midpoints for bridged bubbles).
+    /// Returns sub-columns ordered in reading direction (Right -> Left for RightToLeft),
+    /// with lines inside each sub-column sorted top-to-bottom.
     /// </summary>
-    public static List<OcrLineBox> OrderLinesInsideBubble(IReadOnlyList<OcrLineBox> lines, ReadingDirection direction)
+    public static List<List<OcrLineBox>> SplitIntoOrderedSubColumns(IReadOnlyList<OcrLineBox> lines, ReadingDirection direction)
     {
         if (lines.Count <= 1)
-            return lines.ToList();
+            return new List<List<OcrLineBox>> { lines.ToList() };
 
         var list = lines.ToList();
         double refH = ComputeDialogueBaselineHeight(list);
 
         // 1) Clean vertical whitespace gutter inside the bubble (X projection profile)
-        double minSubColGap = Math.Max(2.0, refH * 0.15);
+        double minSubColGap = Math.Max(2.0, refH * 0.12);
         if (TryFindWidestProjectionCut(list, l => l.Left, l => l.Right, minSubColGap, out double cutX))
         {
             var left = list.Where(l => l.CenterX < cutX).ToList();
             var right = list.Where(l => l.CenterX >= cutX).ToList();
             if (left.Count > 0 && right.Count > 0 && (left.Count >= 2 || right.Count >= 2))
             {
-                var orderedLeft = OrderLinesInsideBubble(left, direction);
-                var orderedRight = OrderLinesInsideBubble(right, direction);
-                var combined = new List<OcrLineBox>(list.Count);
+                var leftCols = SplitIntoOrderedSubColumns(left, direction);
+                var rightCols = SplitIntoOrderedSubColumns(right, direction);
+                var combined = new List<List<OcrLineBox>>(leftCols.Count + rightCols.Count);
                 if (direction == ReadingDirection.RightToLeft)
                 {
-                    combined.AddRange(orderedRight);
-                    combined.AddRange(orderedLeft);
+                    combined.AddRange(rightCols);
+                    combined.AddRange(leftCols);
                 }
                 else
                 {
-                    combined.AddRange(orderedLeft);
-                    combined.AddRange(orderedRight);
+                    combined.AddRange(leftCols);
+                    combined.AddRange(rightCols);
                 }
                 return combined;
             }
         }
 
-        // 2) Bridged 2-column bubble (e.g. one wide line spans over/under two side-by-side sub-columns):
-        // Find side-by-side line pairs on overlapping Y rows and compute their horizontal split line.
+        // 2) Bridged 2-column bubble (one wide line spans over/under two side-by-side sub-columns):
+        // Even 1 overlapping side-by-side pair is enough to locate the vertical gutter midpoint!
         var midpoints = new List<double>();
         for (int i = 0; i < list.Count; i++)
         {
@@ -676,36 +772,35 @@ public static class SpeechBubbleGrouper
                 var a = list[i];
                 var b = list[j];
                 double vOv = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Top, b.Top);
-                if (vOv < Math.Min(a.Height, b.Height) * 0.35)
+                if (vOv < Math.Min(a.Height, b.Height) * 0.30)
                     continue;
 
                 var leftBox = a.Left <= b.Left ? a : b;
                 var rightBox = a.Left <= b.Left ? b : a;
                 double hGap = rightBox.Left - leftBox.Right;
-                if (hGap >= 2.0)
+                if (hGap >= 1.5)
                 {
                     midpoints.Add((leftBox.Right + rightBox.Left) * 0.5);
                 }
             }
         }
 
-        if (midpoints.Count >= 2)
+        if (midpoints.Count >= 1)
         {
             midpoints.Sort();
             double splitX = midpoints[midpoints.Count / 2];
 
-            // Lines that truly straddle splitX stay as top/bottom bridge lines; others go to Left or Right sub-column
             var topBridge = new List<OcrLineBox>();
             var bottomBridge = new List<OcrLineBox>();
             var leftCol = new List<OcrLineBox>();
             var rightCol = new List<OcrLineBox>();
 
-            var nonBridges = list.Where(l => !(l.Left < splitX - refH * 0.4 && l.Right > splitX + refH * 0.4)).ToList();
+            var nonBridges = list.Where(l => !(l.Left < splitX - refH * 0.45 && l.Right > splitX + refH * 0.45)).ToList();
             double minSubY = nonBridges.Count > 0 ? nonBridges.Min(l => l.Top) : double.MinValue;
 
             foreach (var l in list)
             {
-                bool straddles = l.Left < splitX - refH * 0.4 && l.Right > splitX + refH * 0.4;
+                bool straddles = l.Left < splitX - refH * 0.45 && l.Right > splitX + refH * 0.45;
                 if (straddles)
                 {
                     if (l.Top <= minSubY) topBridge.Add(l);
@@ -723,40 +818,41 @@ public static class SpeechBubbleGrouper
 
             if (leftCol.Count > 0 && rightCol.Count > 0 && (leftCol.Count >= 2 || rightCol.Count >= 2))
             {
-                var ordered = new List<OcrLineBox>(list.Count);
-                ordered.AddRange(topBridge.OrderBy(l => l.Top).ThenBy(l => l.Left));
+                var result = new List<List<OcrLineBox>>();
+                if (topBridge.Count > 0)
+                    result.Add(topBridge.OrderBy(l => l.Top).ThenBy(l => l.Left).ToList());
+
                 var oLeft = leftCol.OrderBy(l => l.Top).ThenBy(l => l.Left).ToList();
                 var oRight = rightCol.OrderBy(l => l.Top).ThenBy(l => l.Left).ToList();
                 if (direction == ReadingDirection.RightToLeft)
                 {
-                    ordered.AddRange(oRight);
-                    ordered.AddRange(oLeft);
+                    result.Add(oRight);
+                    result.Add(oLeft);
                 }
                 else
                 {
-                    ordered.AddRange(oLeft);
-                    ordered.AddRange(oRight);
+                    result.Add(oLeft);
+                    result.Add(oRight);
                 }
-                ordered.AddRange(bottomBridge.OrderBy(l => l.Top).ThenBy(l => l.Left));
-                return ordered;
+
+                if (bottomBridge.Count > 0)
+                    result.Add(bottomBridge.OrderBy(l => l.Top).ThenBy(l => l.Left).ToList());
+
+                return result;
             }
         }
 
-        return list.OrderBy(l => l.Top).ThenBy(l => l.Left).ToList();
+        return new List<List<OcrLineBox>>
+        {
+            list.OrderBy(l => l.Top).ThenBy(l => l.Left).ToList()
+        };
     }
 
-    /// <summary>
-    /// Consistent comic reading order:
-    /// 1. ONLY dialogue bubbles are numbered 1..N in reading order:
-    ///    - Partition dialogue bubbles into horizontal row tiers when a full-width horizontal gap
-    ///      separates upper and lower panel rows.
-    ///    - Within each row tier, group bubbles belonging to the same vertical column so stacked
-    ///      bubbles in the same column (e.g. Left-Top + Left-Bottom) are read top-to-bottom together
-    ///      before moving to the next column in the chosen reading direction (RTL default for manga,
-    ///      LTR for Western comics/webtoons).
-    /// 2. Title/SFX blocks are placed separately at the end with Index = 0 (unnumbered) so they
-    ///    never interfere with dialogue numbering [1] [2] [3]...
-    /// </summary>
+    public static List<OcrLineBox> OrderLinesInsideBubble(IReadOnlyList<OcrLineBox> lines, ReadingDirection direction)
+    {
+        return SplitIntoOrderedSubColumns(lines, direction).SelectMany(c => c).ToList();
+    }
+
     private static IReadOnlyList<SpeechBubble> SortBubblesInReadingOrder(
         List<SpeechBubble> bubbles,
         ReadingDirection direction)
@@ -772,7 +868,7 @@ public static class SpeechBubbleGrouper
 
         var ordered = new List<SpeechBubble>(bubbles.Count);
 
-        // 1) Title/SFX blocks ALWAYS appear FIRST (unnumbered, Index = 0) when included in the selection
+        // Title/SFX blocks ALWAYS appear FIRST (unnumbered, Index = 0)
         foreach (var t in titles)
             ordered.Add(t with { Index = 0 });
 

@@ -42,7 +42,7 @@ public sealed record RegionTranslationResult(
 public sealed class RegionTranslationService
 {
     private const int MaxCacheEntries = 500;
-    private static readonly Regex LeadingNumberPrefixRegex = new(@"^\s*(?:\[(\d+)\]|(\d+)[\.\)\:])\s*", RegexOptions.Compiled);
+    private static readonly Regex LeadingNumberPrefixRegex = new(@"^\s*(?:\[(\d+|TITLE|SFX|Tiêu đề|Âm thanh)\]|(\d+)[\.\)\:])\s*", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private readonly ApiBudgetGuard _budgetGuard;
     private readonly SafeOperationalLogger? _logger;
@@ -172,7 +172,9 @@ public sealed class RegionTranslationService
             : validBubbles.Select((b, idx) => new
             {
                 id = $"region_{idx}",
-                text = b.Kind == BubbleKind.TitleOrSfx ? $"[SFX] {b.Text}" : $"[{b.Index}] {b.Text}"
+                text = b.Kind == BubbleKind.TitleOrSfx
+                    ? (IsLikelyChapterTitle(b.Text) ? $"[TITLE] {b.Text}" : $"[SFX] {b.Text}")
+                    : $"[{b.Index}] {b.Text}"
             }).ToArray();
 
         var payload = new
@@ -508,6 +510,16 @@ public sealed class RegionTranslationService
         }
 
         return true;
+    }
+
+    private static bool IsLikelyChapterTitle(string text)
+    {
+        string trimmed = (text ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+            return false;
+        // Multi-word title (e.g. "DISCOUNT NIPPLES", "CHAPTER 12") is a title, not a sound effect
+        string[] words = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return words.Length >= 2 && !trimmed.EndsWith("!", StringComparison.Ordinal);
     }
 
     private static string StripLeadingNumberTag(string text)

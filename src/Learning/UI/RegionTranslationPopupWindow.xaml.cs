@@ -285,8 +285,8 @@ public partial class RegionTranslationPopupWindow : Window
                 {
                     Background = isTitleOrSfx ? TitleBadgeBg : BadgeBg,
                     CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(6, 1, 6, 1),
-                    Margin = new Thickness(0, 0, 0, 4),
+                    Padding = new Thickness(7, 3, 7, 3),
+                    Margin = new Thickness(0, 2, 0, 5),
                     HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
                     Child = new TextBlock
                     {
