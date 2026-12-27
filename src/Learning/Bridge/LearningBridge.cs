@@ -394,6 +394,33 @@ public sealed class LearningBridge : IDisposable
             ReportFallback(result.FallbackFromProvider, result.EffectiveProvider, "Provider chính lỗi/quota — không đảm bảo nhất quán xưng hô");
         }
 
+        // Record translated dialogue bubbles into session history so the next region call receives up to 4 recent pairs
+        if (!result.FromCache && result.Bubbles != null && result.Bubbles.Count > 0)
+        {
+            try
+            {
+                foreach (var tb in result.Bubbles)
+                {
+                    if (tb.Bubble.Kind == BubbleKind.TitleOrSfx || string.IsNullOrWhiteSpace(tb.TranslatedText))
+                        continue;
+
+                    StoryContext.RecordDialogueTranslation(
+                        sessionId: CurrentSessionId,
+                        profileId: bundle.Profile.Id,
+                        blockKey: BuildSessionBlockKey(tb.Bubble.Text),
+                        sourceText: tb.Bubble.Text,
+                        translatedText: tb.TranslatedText,
+                        profileVersion: bundle.Profile.Version,
+                        translationService: result.EffectiveProvider,
+                        translationModel: result.EffectiveModel);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Error("region_dialogue_record_failed", ex.GetType().Name);
+            }
+        }
+
         return result;
     }
 

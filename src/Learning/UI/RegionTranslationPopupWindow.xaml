@@ -7,8 +7,8 @@
         Topmost="True"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
-        Width="440"
-        MaxHeight="560"
+        Width="445"
+        MaxHeight="580"
         SizeToContent="Height"
         PreviewKeyDown="Window_PreviewKeyDown"
         Deactivated="Window_Deactivated">
@@ -17,14 +17,39 @@
             BorderThickness="1.5"
             CornerRadius="8"
             Padding="12">
-        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="536">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="556">
             <StackPanel>
-                <!-- Compact provider/cache/bubble-count status line -->
+                <!-- Compact provider/cache/profile status line -->
                 <TextBlock x:Name="EngineHeaderText"
                            FontSize="11"
                            Foreground="{DynamicResource MutedBrush}"
-                           Margin="0,0,0,6"
+                           Margin="0,0,0,5"
+                           TextWrapping="Wrap"
                            Text="Groq"/>
+
+                <!-- Empty Story Profile Hint (shown only when active profile has 0 characters & 0 relations) -->
+                <Border x:Name="StoryProfileHintBanner"
+                        Visibility="Collapsed"
+                        Background="#1E3B82F6"
+                        BorderBrush="{DynamicResource BorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Padding="7,4"
+                        Margin="0,0,0,7">
+                    <DockPanel LastChildFill="True">
+                        <Button DockPanel.Dock="Right"
+                                Content="Mở Hồ sơ Xưng hô"
+                                FontSize="10.5"
+                                Padding="7,2"
+                                Margin="6,0,0,0"
+                                Click="OpenStoryProfileButton_Click"/>
+                        <TextBlock x:Name="StoryProfileHintText"
+                                   VerticalAlignment="Center"
+                                   FontSize="10.5"
+                                   Foreground="{DynamicResource MutedBrush}"
+                                   TextWrapping="Wrap"/>
+                    </DockPanel>
+                </Border>
 
                 <!-- Fallback / Parse-Fallback / Group B Warning Banner -->
                 <Border x:Name="WarningBanner"
@@ -34,7 +59,7 @@
                         BorderThickness="1"
                         CornerRadius="4"
                         Padding="6,4"
-                        Margin="0,0,0,8">
+                        Margin="0,0,0,7">
                     <TextBlock x:Name="WarningBannerText"
                                FontSize="11"
                                Foreground="{DynamicResource WarningBrush}"
@@ -42,29 +67,37 @@
                                TextWrapping="Wrap"/>
                 </Border>
 
-                <!-- Manual Merge/Split Re-translate Bar (shown ONLY after user edits bubble grouping) -->
-                <Border x:Name="RetranslateBanner"
+                <!-- Edit Grouping Mode Guide Bar (shown ONLY while user is in "Sửa gom" mode) -->
+                <Border x:Name="EditModeBanner"
                         Visibility="Collapsed"
                         Background="#223B82F6"
                         BorderBrush="{DynamicResource AccentBrush}"
                         BorderThickness="1"
                         CornerRadius="5"
                         Padding="8,5"
-                        Margin="0,0,0,8">
+                        Margin="0,0,0,7">
                     <DockPanel LastChildFill="True">
-                        <Button x:Name="RetranslateButton"
-                                DockPanel.Dock="Right"
-                                Content="Dịch lại (1 request)"
-                                FontSize="11"
-                                FontWeight="SemiBold"
-                                Padding="10,4"
-                                Click="RetranslateButton_Click"/>
-                        <TextBlock x:Name="RetranslateHintText"
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="UndoGroupingButton"
+                                    Content="Hoàn tác"
+                                    FontSize="10.5"
+                                    Padding="7,2"
+                                    Margin="4,0,0,0"
+                                    IsEnabled="False"
+                                    Click="UndoGroupingButton_Click"/>
+                            <Button Content="Xong"
+                                    FontSize="10.5"
+                                    FontWeight="SemiBold"
+                                    Padding="8,2"
+                                    Margin="4,0,0,0"
+                                    Click="ToggleEditModeButton_Click"/>
+                        </StackPanel>
+                        <TextBlock x:Name="EditModeHintText"
                                    VerticalAlignment="Center"
                                    FontSize="11"
-                                   Margin="0,0,8,0"
+                                   Margin="0,0,6,0"
                                    TextWrapping="Wrap"
-                                   Text="Đã chỉnh gom bong bóng (0 request). Bấm để dịch lại."/>
+                                   Text="Bấm 2 thẻ để gộp, hoặc bấm ✂ giữa các dòng để tách."/>
                     </DockPanel>
                 </Border>
 
@@ -80,7 +113,7 @@
                     <TextBlock x:Name="CombinedFallbackText" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
                 </Border>
 
-                <!-- Per-bubble cards (translation + clickable color-coded source tokens + merge/split) -->
+                <!-- Per-bubble cards (Title/SFX first if present, then [1] [2] [3] [4] in RTL reading order) -->
                 <StackPanel x:Name="BubblesStackPanel"/>
 
                 <!-- Inline Word Inspector (shown ONLY after clicking a word in any bubble) -->
@@ -91,7 +124,7 @@
                         BorderThickness="1"
                         CornerRadius="6"
                         Padding="8"
-                        Margin="0,4,0,4">
+                        Margin="0,4,0,6">
                     <StackPanel>
                         <TextBlock x:Name="SelectedWordTitle" FontSize="14" FontWeight="Bold" TextWrapping="Wrap"/>
                         <TextBlock x:Name="SelectedWordMeta" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,1,0,5" TextWrapping="Wrap"/>
@@ -105,11 +138,32 @@
                     </StackPanel>
                 </Border>
 
-                <TextBlock x:Name="FooterHintText"
-                           FontSize="10"
-                           Foreground="{DynamicResource MutedBrush}"
-                           Margin="0,2,0,0"
-                           Text="Bấm từ để tra &amp; lưu • Esc hoặc bấm ra ngoài để đóng"/>
+                <!-- Single bottom Re-translate button (shown ONLY after user edits bubble grouping) -->
+                <Button x:Name="RetranslateButton"
+                        Visibility="Collapsed"
+                        Content="Dịch lại theo cách gom mới (1 request)"
+                        FontSize="12"
+                        FontWeight="SemiBold"
+                        Padding="10,6"
+                        Margin="0,2,0,6"
+                        Click="RetranslateButton_Click"/>
+
+                <!-- Compact footer row: hint on left, single "Sửa gom" toggle on right -->
+                <DockPanel Margin="0,2,0,0" LastChildFill="True">
+                    <Button x:Name="EditGroupingToggleButton"
+                            DockPanel.Dock="Right"
+                            Content="Sửa gom"
+                            FontSize="10.5"
+                            Padding="8,2"
+                            Margin="6,0,0,0"
+                            Click="ToggleEditModeButton_Click"/>
+                    <TextBlock x:Name="FooterHintText"
+                               VerticalAlignment="Center"
+                               FontSize="10"
+                               Foreground="{DynamicResource MutedBrush}"
+                               TextWrapping="Wrap"
+                               Text="Bấm từ để tra &amp; lưu • Esc hoặc bấm ngoài để đóng"/>
+                </DockPanel>
             </StackPanel>
         </ScrollViewer>
     </Border>

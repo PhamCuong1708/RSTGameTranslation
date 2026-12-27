@@ -240,6 +240,14 @@ public sealed class RegionTranslationService
 
         if (parsedBubbleTranslations != null)
         {
+            for (int i = 0; i < parsedBubbleTranslations.Count && i < validBubbles.Count; i++)
+            {
+                parsedBubbleTranslations[i] = ProperNounCasingNormalizer.Normalize(
+                    parsedBubbleTranslations[i],
+                    validBubbles[i].Text,
+                    storyBundle);
+            }
+
             string combinedTrans = FormatCombinedTranslations(parsedBubbleTranslations);
             PutCache(cacheKey, new CachedRegionTranslation(
                 combinedTrans,
@@ -267,6 +275,10 @@ public sealed class RegionTranslationService
 
         if (!string.IsNullOrEmpty(combinedFallbackTranslation))
         {
+            combinedFallbackTranslation = ProperNounCasingNormalizer.Normalize(
+                combinedFallbackTranslation,
+                combinedSource,
+                storyBundle);
             string parseWarn = "Không tách được bản dịch theo từng bong bóng — đang hiển thị gộp (0 lượt gọi thêm).";
             string mergedWarn = string.IsNullOrWhiteSpace(compiled.WarningMessage)
                 ? parseWarn

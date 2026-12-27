@@ -18,9 +18,9 @@ public sealed class EnglishRuleTokenizer : ITokenizer
         RegexOptions.Compiled);
 
     // Rejoins OCR line-break hyphen splits if any slip directly into the tokenizer:
-    // e.g. "DISTR- ACTED", "DISTR-- ACTED", "DISTR- - ACTED", "DISTR--ACTED", "DISTR-\nACTED"
+    // e.g. "DISTR- ACTED", "DISTR-- ACTED", "DISTR- - ACTED", "LASCI /-- VIOUS", "DISTR-\nACTED"
     private static readonly Regex BrokenHyphenWordRegex = new(
-        @"([A-Za-z]{2,})(?:\s*(?:[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s*){2,}|[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s+|\s+[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s*)([A-Za-z]{2,})",
+        @"([A-Za-z]{2,})(?:\s*[/\\]\s*[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s*|\s*(?:[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s*){2,}|[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s+|\s+[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s*)([A-Za-z]{2,})",
         RegexOptions.Compiled);
 
     private static readonly Dictionary<string, string> IrregularLemmas = new(StringComparer.OrdinalIgnoreCase)

@@ -24,10 +24,12 @@ namespace RSTGameTranslation.Learning.UI;
 
 /// <summary>
 /// Compact non-obscuring side popup shown next to the user's dragged region.
-/// Supports single and multi-bubble comic regions: renders numbered bubble cards
-/// in reading order, clickable color-coded tokens per bubble, offline dictionary
-/// inspector, one-click Save (+ Cloze card + exact bubble crop), manual merge/split
-/// with explicit on-demand re-translate (1 request), and closes on Esc or clicking outside.
+/// - Shows Title/SFX first (unnumbered) if included in the selection, followed by numbered
+///   dialogue bubbles [1]..[N] in reading order (default manga Right-to-Left).
+/// - Outside Edit Mode: zero merge/split clutter; clean clickable tokens + inline offline lookup.
+/// - Inside "Sửa gom" Edit Mode: click 2 cards to merge, or click inline ✂ divider to split,
+///   with 1-step Undo and a single bottom "Dịch lại (1 request)" button.
+/// - Displays active Story Profile name and a gentle hint if no characters/pronouns are declared yet.
 /// </summary>
 public partial class RegionTranslationPopupWindow : Window
 {
@@ -41,6 +43,7 @@ public partial class RegionTranslationPopupWindow : Window
 
     private static readonly SolidColorBrush BadgeBg = new(Color.FromRgb(0x25, 0x63, 0xEB));
     private static readonly SolidColorBrush TitleBadgeBg = new(Color.FromRgb(0x7C, 0x3A, 0xED));
+    private static readonly SolidColorBrush MergeSelectedBorder = new(Color.FromRgb(0xF5, 0x9E, 0x0B));
 
     private readonly string _ocrEngine;
     private readonly string _sourceLanguageRaw;
@@ -50,7 +53,9 @@ public partial class RegionTranslationPopupWindow : Window
 
     private RegionTranslationResult _result;
     private List<TranslatedBubble> _bubbles;
-    private int _splitPickerBubbleIndex = -1;
+    private List<TranslatedBubble>? _undoSnapshot;
+    private bool _isEditMode;
+    private int _mergeFirstSelectedIndex = -1;
     private bool _hasPendingGroupingEdit;
 
     private int _selectedBubbleIndex = -1;
@@ -76,9 +81,8 @@ public partial class RegionTranslationPopupWindow : Window
         _languageCode = TokenizerRegistry.NormalizeLanguageCode(sourceLanguage, result.SourceText);
         _bubbles = BuildInitialBubbleList(result);
 
-        // Position beside the selected region so original text is NEVER obscured
         var workArea = SystemParameters.WorkArea;
-        double estHeight = Math.Min(540, Math.Max(280, 170 + _bubbles.Count * 115));
+        double estHeight = Math.Min(560, Math.Max(280, 175 + _bubbles.Count * 110));
         var placed = RegionPopupPlacer.ComputeSidePopupRect(
             new RectD(selectionDipRect.X, selectionDipRect.Y, selectionDipRect.Width, selectionDipRect.Height),
             popupWidth: Width,
@@ -113,7 +117,16 @@ public partial class RegionTranslationPopupWindow : Window
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
-            Close();
+            if (_isEditMode)
+            {
+                _isEditMode = false;
+                _mergeFirstSelectedIndex = -1;
+                RenderAll();
+            }
+            else
+            {
+                Close();
+            }
         }
     }
 
@@ -127,11 +140,34 @@ public partial class RegionTranslationPopupWindow : Window
 
     private void RenderAll()
     {
-        string cacheTag = _result.FromCache ? " [Cache - 0 API]" : string.Empty;
+        string profileName = string.IsNullOrWhiteSpace(_activeProfileName) ? "Default" : _activeProfileName;
+        bool profileHasNoRules = false;
+        try
+        {
+            var bundle = LearningBridge.Instance.GetActiveStoryBundle();
+            if (!string.IsNullOrWhiteSpace(bundle.Profile.Title))
+                profileName = bundle.Profile.Title;
+            else if (!string.IsNullOrWhiteSpace(bundle.Profile.RstProfileName))
+                profileName = bundle.Profile.RstProfileName;
+            profileHasNoRules = bundle.Characters.Count == 0 && bundle.Relationships.Count == 0;
+        }
+        catch { }
+
+        string cacheTag = _result.FromCache ? " [Cache]" : string.Empty;
         string modelTag = string.IsNullOrWhiteSpace(_result.EffectiveModel) ? string.Empty : $" ({_result.EffectiveModel})";
         int dialogueCount = _bubbles.Count(b => b.Bubble.Kind != BubbleKind.TitleOrSfx);
-        string countTag = dialogueCount > 1 ? $" • {dialogueCount} bong bóng" : string.Empty;
-        EngineHeaderText.Text = $"OCR: {_ocrEngine} | Dịch: {_result.EffectiveProvider}{modelTag}{cacheTag}{countTag}";
+        string countTag = dialogueCount > 1 ? $" • {dialogueCount} thoại" : string.Empty;
+        EngineHeaderText.Text = $"OCR: {_ocrEngine} | {_result.EffectiveProvider}{modelTag}{cacheTag}{countTag} | Hồ sơ: {profileName}";
+
+        if (profileHasNoRules)
+        {
+            StoryProfileHintText.Text = $"Hồ sơ \"{profileName}\" chưa khai nhân vật/xưng hô.";
+            StoryProfileHintBanner.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            StoryProfileHintBanner.Visibility = Visibility.Collapsed;
+        }
 
         if (!string.IsNullOrWhiteSpace(_result.WarningMessage))
         {
@@ -143,7 +179,17 @@ public partial class RegionTranslationPopupWindow : Window
             WarningBanner.Visibility = Visibility.Collapsed;
         }
 
-        RetranslateBanner.Visibility = _hasPendingGroupingEdit ? Visibility.Visible : Visibility.Collapsed;
+        EditModeBanner.Visibility = _isEditMode ? Visibility.Visible : Visibility.Collapsed;
+        UndoGroupingButton.IsEnabled = _undoSnapshot != null;
+        EditModeHintText.Text = _mergeFirstSelectedIndex >= 0
+            ? $"Đang chọn thẻ #{_mergeFirstSelectedIndex + 1} — bấm thẻ khác để gộp (hoặc bấm lại để bỏ chọn)."
+            : "Bấm 2 thẻ để gộp, hoặc bấm ✂ giữa các dòng để tách.";
+
+        RetranslateButton.Visibility = _hasPendingGroupingEdit ? Visibility.Visible : Visibility.Collapsed;
+
+        bool canEditGrouping = _bubbles.Count > 1 || _bubbles.Any(b => b.Bubble.Lines.Count >= 2);
+        EditGroupingToggleButton.Visibility = canEditGrouping ? Visibility.Visible : Visibility.Collapsed;
+        EditGroupingToggleButton.Content = _isEditMode ? "Xong sửa" : "Sửa gom";
 
         if (_result.MultiBubbleParseFallback && !string.IsNullOrWhiteSpace(_result.TranslatedText))
         {
@@ -202,149 +248,62 @@ public partial class RegionTranslationPopupWindow : Window
             int bubbleIdx = i;
             var item = _bubbles[i];
             var tokens = perBubbleTokens[i];
+            bool isTitleOrSfx = item.Bubble.Kind == BubbleKind.TitleOrSfx;
+            bool isSelectedForMerge = _isEditMode && _mergeFirstSelectedIndex == bubbleIdx;
 
             var card = new Border
             {
                 Background = surface2Brush,
-                BorderBrush = borderBrush,
-                BorderThickness = new Thickness(1),
+                BorderBrush = isSelectedForMerge ? MergeSelectedBorder : borderBrush,
+                BorderThickness = new Thickness(isSelectedForMerge ? 2 : 1),
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(9, 7, 9, 7),
-                Margin = new Thickness(0, 0, 0, 7)
+                Margin = new Thickness(0, 0, 0, 7),
+                Cursor = _isEditMode ? Cursors.Hand : Cursors.Arrow
             };
+
+            if (_isEditMode)
+            {
+                card.MouseLeftButtonUp += (_, e) =>
+                {
+                    if (e.OriginalSource is System.Windows.Controls.Button)
+                        return;
+                    HandleEditModeCardClick(bubbleIdx);
+                };
+            }
 
             var stack = new StackPanel();
 
-            bool isTitleOrSfx = item.Bubble.Kind == BubbleKind.TitleOrSfx;
-            bool showHeaderRow = _bubbles.Count > 1 || item.Bubble.Lines.Count >= 2 || isTitleOrSfx;
-            if (showHeaderRow)
+            // Clean badge row (ONLY badge; ZERO merge/split buttons outside edit mode!)
+            if (_bubbles.Count > 1 || isTitleOrSfx)
             {
-                var headerDock = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+                string badgeText = isTitleOrSfx
+                    ? "Tiêu đề / SFX"
+                    : $"[{item.Bubble.Index}]";
 
-                var actionPanel = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
-                DockPanel.SetDock(actionPanel, Dock.Right);
-
-                if (isTitleOrSfx && _bubbles.Count > 1)
+                var badge = new Border
                 {
-                    var dismissBtn = new System.Windows.Controls.Button
-                    {
-                        Content = "Bỏ qua",
-                        FontSize = 10.5,
-                        Padding = new Thickness(6, 1, 6, 1),
-                        Margin = new Thickness(4, 0, 0, 0),
-                        ToolTip = "Ẩn mục Tiêu đề / SFX này khỏi popup (0 request)"
-                    };
-                    dismissBtn.Click += (_, _) => DismissBubble(bubbleIdx);
-                    actionPanel.Children.Add(dismissBtn);
-                }
-
-                if (bubbleIdx < _bubbles.Count - 1)
-                {
-                    var mergeBtn = new System.Windows.Controls.Button
-                    {
-                        Content = "Gộp ↓",
-                        FontSize = 10.5,
-                        Padding = new Thickness(6, 1, 6, 1),
-                        Margin = new Thickness(4, 0, 0, 0),
-                        ToolTip = $"Gộp bong bóng [{bubbleIdx + 1}] và [{bubbleIdx + 2}] thành một"
-                    };
-                    mergeBtn.Click += (_, _) => MergeWithNext(bubbleIdx);
-                    actionPanel.Children.Add(mergeBtn);
-                }
-
-                if (item.Bubble.Lines.Count >= 2)
-                {
-                    var splitBtn = new System.Windows.Controls.Button
-                    {
-                        Content = _splitPickerBubbleIndex == bubbleIdx ? "Huỷ tách" : "Tách ✂",
-                        FontSize = 10.5,
-                        Padding = new Thickness(6, 1, 6, 1),
-                        Margin = new Thickness(4, 0, 0, 0),
-                        ToolTip = "Tách bong bóng này tại một dòng cụ thể"
-                    };
-                    splitBtn.Click += (_, _) => ToggleSplitPicker(bubbleIdx);
-                    actionPanel.Children.Add(splitBtn);
-                }
-
-                headerDock.Children.Add(actionPanel);
-
-                if (_bubbles.Count > 1 || isTitleOrSfx)
-                {
-                    int displayNum = item.Bubble.Index > 0 ? item.Bubble.Index : (bubbleIdx + 1);
-                    string badgeText = isTitleOrSfx
-                        ? "Tiêu đề / SFX"
-                        : $"[{displayNum}]";
-
-                    var badge = new Border
-                    {
-                        Background = isTitleOrSfx ? TitleBadgeBg : BadgeBg,
-                        CornerRadius = new CornerRadius(4),
-                        Padding = new Thickness(6, 1, 6, 1),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
-                        Child = new TextBlock
-                        {
-                            Text = badgeText,
-                            Foreground = Brushes.White,
-                            FontSize = 11,
-                            FontWeight = FontWeights.Bold
-                        }
-                    };
-                    headerDock.Children.Add(badge);
-                }
-
-                stack.Children.Add(headerDock);
-            }
-
-            // Inline line-split selector (shown ONLY when user clicks "Tách ✂" on this bubble)
-            if (_splitPickerBubbleIndex == bubbleIdx && item.Bubble.Lines.Count >= 2)
-            {
-                var splitBox = new Border
-                {
-                    Background = (System.Windows.Media.Brush)FindResource("BgBrush"),
-                    BorderBrush = (System.Windows.Media.Brush)FindResource("AccentBrush"),
-                    BorderThickness = new Thickness(1),
+                    Background = isTitleOrSfx ? TitleBadgeBg : BadgeBg,
                     CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(6, 4, 6, 4),
-                    Margin = new Thickness(0, 0, 0, 6)
-                };
-                var splitStack = new StackPanel();
-                splitStack.Children.Add(new TextBlock
-                {
-                    Text = "Chọn dòng bắt đầu bong bóng mới:",
-                    FontSize = 10.5,
-                    Foreground = mutedBrush,
-                    Margin = new Thickness(0, 0, 0, 3)
-                });
-
-                for (int lineIdx = 1; lineIdx < item.Bubble.Lines.Count; lineIdx++)
-                {
-                    int capturedLineIdx = lineIdx;
-                    string preview = item.Bubble.Lines[lineIdx].Text;
-                    if (preview.Length > 42)
-                        preview = preview[..42] + "…";
-
-                    var lineBtn = new System.Windows.Controls.Button
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Margin = new Thickness(0, 0, 0, 4),
+                    HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+                    Child = new TextBlock
                     {
-                        Content = $"✂ Tách trước dòng {lineIdx + 1}: \"{preview}\"",
-                        HorizontalContentAlignment = System.Windows.HorizontalAlignment.Left,
+                        Text = badgeText,
+                        Foreground = Brushes.White,
                         FontSize = 11,
-                        Padding = new Thickness(6, 2, 6, 2),
-                        Margin = new Thickness(0, 2, 0, 0)
-                    };
-                    lineBtn.Click += (_, _) => SplitBubbleAt(bubbleIdx, capturedLineIdx);
-                    splitStack.Children.Add(lineBtn);
-                }
-
-                splitBox.Child = splitStack;
-                stack.Children.Add(splitBox);
+                        FontWeight = FontWeights.Bold
+                    }
+                };
+                stack.Children.Add(badge);
             }
 
-            // Per-bubble Vietnamese translation (hidden inside card only if multi-bubble parse fell back to combined box above)
+            // Per-bubble Vietnamese translation
             if (!_result.MultiBubbleParseFallback)
             {
                 string transText = string.IsNullOrWhiteSpace(item.TranslatedText)
-                    ? (_hasPendingGroupingEdit ? "(Chưa dịch lại — bấm 'Dịch lại (1 request)' ở trên)" : "(Không có bản dịch)")
+                    ? (_hasPendingGroupingEdit ? "(Chưa dịch lại — bấm 'Dịch lại (1 request)' bên dưới)" : "(Không có bản dịch)")
                     : item.TranslatedText;
 
                 stack.Children.Add(new TextBlock
@@ -358,112 +317,204 @@ public partial class RegionTranslationPopupWindow : Window
                 });
             }
 
-            // Clickable color-coded source tokens for THIS bubble only
-            var wrap = new WrapPanel();
-            foreach (var token in tokens)
+            if (_isEditMode)
             {
-                if (!token.IsContentWord)
+                // In Edit Mode: show lines with clickable split triggers between lines
+                for (int lineIdx = 0; lineIdx < item.Bubble.Lines.Count; lineIdx++)
                 {
-                    wrap.Children.Add(new TextBlock
+                    if (lineIdx > 0)
                     {
-                        Text = token.Surface,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        FontSize = 13.5,
-                        Margin = new Thickness(1, 2, 2, 2)
+                        int capturedLine = lineIdx;
+                        var splitTrigger = new System.Windows.Controls.Button
+                        {
+                            Content = "✂ Tách tại đây",
+                            FontSize = 9.5,
+                            Padding = new Thickness(6, 0, 6, 0),
+                            Margin = new Thickness(0, 2, 0, 2),
+                            HorizontalAlignment = System.Windows.HorizontalAlignment.Left
+                        };
+                        splitTrigger.Click += (_, e) =>
+                        {
+                            e.Handled = true;
+                            SplitBubbleAt(bubbleIdx, capturedLine);
+                        };
+                        stack.Children.Add(splitTrigger);
+                    }
+
+                    stack.Children.Add(new TextBlock
+                    {
+                        Text = item.Bubble.Lines[lineIdx].Text,
+                        FontSize = 12.5,
+                        Foreground = mutedBrush,
+                        TextWrapping = TextWrapping.Wrap
                     });
-                    continue;
+                }
+            }
+            else
+            {
+                // Normal reading mode: clickable color-coded source tokens for THIS bubble only
+                var wrap = new WrapPanel();
+                foreach (var token in tokens)
+                {
+                    if (!token.IsContentWord)
+                    {
+                        wrap.Children.Add(new TextBlock
+                        {
+                            Text = token.Surface,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            FontSize = 13.5,
+                            Margin = new Thickness(1, 2, 2, 2)
+                        });
+                        continue;
+                    }
+
+                    string key = _languageCode == "en" ? token.Lemma.ToLowerInvariant() : token.Lemma;
+                    VocabStatus status = statuses.TryGetValue(key, out var s) ? s : VocabStatus.Unknown;
+
+                    var chip = new Border
+                    {
+                        CornerRadius = new CornerRadius(4),
+                        Padding = new Thickness(5, 2, 5, 2),
+                        Margin = new Thickness(0, 2, 4, 2),
+                        Cursor = Cursors.Hand,
+                        BorderThickness = new Thickness(1)
+                    };
+                    var label = new TextBlock { Text = token.Surface, FontSize = 13.5 };
+
+                    switch (status)
+                    {
+                        case VocabStatus.Unknown:
+                            chip.Background = UnknownBg;
+                            chip.BorderBrush = UnknownBorder;
+                            label.Foreground = UnknownFg;
+                            break;
+                        case VocabStatus.Learning:
+                            chip.Background = LearningBg;
+                            chip.BorderBrush = LearningBorder;
+                            label.Foreground = LearningFg;
+                            break;
+                        default:
+                            chip.Background = Brushes.Transparent;
+                            chip.BorderBrush = Brushes.Transparent;
+                            label.Foreground = textBrush;
+                            break;
+                    }
+
+                    chip.Child = label;
+                    chip.MouseLeftButtonUp += (_, _) => InspectToken(bubbleIdx, token);
+                    wrap.Children.Add(chip);
                 }
 
-                string key = _languageCode == "en" ? token.Lemma.ToLowerInvariant() : token.Lemma;
-                VocabStatus status = statuses.TryGetValue(key, out var s) ? s : VocabStatus.Unknown;
-
-                var chip = new Border
-                {
-                    CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(5, 2, 5, 2),
-                    Margin = new Thickness(0, 2, 4, 2),
-                    Cursor = Cursors.Hand,
-                    BorderThickness = new Thickness(1)
-                };
-                var label = new TextBlock { Text = token.Surface, FontSize = 13.5 };
-
-                switch (status)
-                {
-                    case VocabStatus.Unknown:
-                        chip.Background = UnknownBg;
-                        chip.BorderBrush = UnknownBorder;
-                        label.Foreground = UnknownFg;
-                        break;
-                    case VocabStatus.Learning:
-                        chip.Background = LearningBg;
-                        chip.BorderBrush = LearningBorder;
-                        label.Foreground = LearningFg;
-                        break;
-                    default:
-                        chip.Background = Brushes.Transparent;
-                        chip.BorderBrush = Brushes.Transparent;
-                        label.Foreground = textBrush;
-                        break;
-                }
-
-                chip.Child = label;
-                chip.MouseLeftButtonUp += (_, _) => InspectToken(bubbleIdx, token);
-                wrap.Children.Add(chip);
+                stack.Children.Add(wrap);
             }
 
-            stack.Children.Add(wrap);
             card.Child = stack;
             BubblesStackPanel.Children.Add(card);
         }
     }
 
-    private void DismissBubble(int bubbleIndex)
+    private void ToggleEditModeButton_Click(object sender, RoutedEventArgs e)
     {
-        if (bubbleIndex < 0 || bubbleIndex >= _bubbles.Count)
-            return;
-
-        _bubbles.RemoveAt(bubbleIndex);
-        for (int i = 0; i < _bubbles.Count; i++)
+        _isEditMode = !_isEditMode;
+        _mergeFirstSelectedIndex = -1;
+        if (_isEditMode)
         {
-            _bubbles[i] = _bubbles[i] with { Index = i + 1, Bubble = _bubbles[i].Bubble with { Index = i + 1 } };
+            _selectedToken = null;
+            WordInspectorBorder.Visibility = Visibility.Collapsed;
         }
-
-        _splitPickerBubbleIndex = -1;
-        _selectedBubbleIndex = -1;
-        _selectedToken = null;
-        WordInspectorBorder.Visibility = Visibility.Collapsed;
         RenderAll();
     }
 
-    private void MergeWithNext(int firstIndex)
+    private void HandleEditModeCardClick(int clickedIndex)
     {
-        var currentBubbles = _bubbles.Select(b => b.Bubble).ToList();
-        var merged = SpeechBubbleGrouper.MergeAdjacent(currentBubbles, firstIndex, _sourceLanguageRaw);
-        ApplyManualGroupingEdit(merged);
-    }
+        if (_mergeFirstSelectedIndex < 0)
+        {
+            _mergeFirstSelectedIndex = clickedIndex;
+            RenderAll();
+            return;
+        }
 
-    private void ToggleSplitPicker(int bubbleIndex)
-    {
-        _splitPickerBubbleIndex = _splitPickerBubbleIndex == bubbleIndex ? -1 : bubbleIndex;
-        RebuildBubbleCards();
+        if (_mergeFirstSelectedIndex == clickedIndex)
+        {
+            _mergeFirstSelectedIndex = -1;
+            RenderAll();
+            return;
+        }
+
+        int first = Math.Min(_mergeFirstSelectedIndex, clickedIndex);
+        int second = Math.Max(_mergeFirstSelectedIndex, clickedIndex);
+        _mergeFirstSelectedIndex = -1;
+
+        _undoSnapshot = _bubbles.ToList();
+        var current = _bubbles.Select(b => b.Bubble).ToList();
+        var combinedLines = new List<OcrLineBox>(current[first].Lines.Count + current[second].Lines.Count);
+        combinedLines.AddRange(current[first].Lines);
+        combinedLines.AddRange(current[second].Lines);
+
+        var updated = new List<SpeechBubble>(current.Count - 1);
+        for (int i = 0; i < current.Count; i++)
+        {
+            if (i == first)
+            {
+                BubbleKind kind = (current[first].Kind == BubbleKind.TitleOrSfx && current[second].Kind == BubbleKind.TitleOrSfx)
+                    ? BubbleKind.TitleOrSfx
+                    : BubbleKind.Dialogue;
+                string joined = SpeechBubbleGrouper.JoinLinesWithHyphenFix(combinedLines.Select(l => l.Text).ToList(), _sourceLanguageRaw);
+                double minX = combinedLines.Min(l => l.Left);
+                double minY = combinedLines.Min(l => l.Top);
+                double maxX = combinedLines.Max(l => l.Right);
+                double maxY = combinedLines.Max(l => l.Bottom);
+                updated.Add(new SpeechBubble(0, combinedLines, joined, new RectD(minX, minY, maxX - minX, maxY - minY), kind));
+            }
+            else if (i != second)
+            {
+                updated.Add(current[i]);
+            }
+        }
+
+        ApplyManualGroupingEdit(RenumberBubbles(updated));
     }
 
     private void SplitBubbleAt(int bubbleIndex, int lineIndex)
     {
+        _undoSnapshot = _bubbles.ToList();
+        _mergeFirstSelectedIndex = -1;
         var currentBubbles = _bubbles.Select(b => b.Bubble).ToList();
         var split = SpeechBubbleGrouper.SplitBubbleAtLine(currentBubbles, bubbleIndex, lineIndex, _sourceLanguageRaw);
-        _splitPickerBubbleIndex = -1;
         ApplyManualGroupingEdit(split);
+    }
+
+    private void UndoGroupingButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_undoSnapshot == null)
+            return;
+
+        _bubbles = _undoSnapshot;
+        _undoSnapshot = null;
+        _mergeFirstSelectedIndex = -1;
+        _hasPendingGroupingEdit = _bubbles.Any(b => string.IsNullOrWhiteSpace(b.TranslatedText));
+        RenderAll();
+    }
+
+    private static IReadOnlyList<SpeechBubble> RenumberBubbles(List<SpeechBubble> items)
+    {
+        int num = 0;
+        var list = new List<SpeechBubble>(items.Count);
+        foreach (var b in items)
+        {
+            int idx = b.Kind == BubbleKind.TitleOrSfx ? 0 : ++num;
+            list.Add(b with { Index = idx });
+        }
+        return list;
     }
 
     private void ApplyManualGroupingEdit(IReadOnlyList<SpeechBubble> updatedBubbles)
     {
-        _bubbles = updatedBubbles.Select((b, idx) => new TranslatedBubble(idx + 1, b, string.Empty)).ToList();
+        _bubbles = updatedBubbles.Select(b => new TranslatedBubble(b.Index, b, string.Empty)).ToList();
         _hasPendingGroupingEdit = true;
         _selectedBubbleIndex = -1;
         _selectedToken = null;
         WordInspectorBorder.Visibility = Visibility.Collapsed;
-        RetranslateHintText.Text = $"Đã chỉnh thành {_bubbles.Count} bong bóng (0 request). Bấm để dịch lại.";
         RenderAll();
     }
 
@@ -482,11 +533,13 @@ public partial class RegionTranslationPopupWindow : Window
             _result = newResult;
             _bubbles = BuildInitialBubbleList(newResult);
             _hasPendingGroupingEdit = false;
-            _splitPickerBubbleIndex = -1;
+            _isEditMode = false;
+            _mergeFirstSelectedIndex = -1;
+            _undoSnapshot = null;
             RenderAll();
             FooterHintText.Text = newResult.FromCache
-                ? "Đã tải từ cache (0 request) • Esc hoặc bấm ra ngoài để đóng"
-                : "Đã dịch lại theo cách gom mới (1 request) • Esc hoặc bấm ra ngoài để đóng";
+                ? "Đã tải từ cache (0 request) • Esc hoặc bấm ngoài để đóng"
+                : "Đã dịch lại theo cách gom mới (1 request) • Esc hoặc bấm ngoài để đóng";
         }
         catch (Exception ex)
         {
@@ -496,7 +549,22 @@ public partial class RegionTranslationPopupWindow : Window
         finally
         {
             RetranslateButton.IsEnabled = true;
-            RetranslateButton.Content = "Dịch lại (1 request)";
+            RetranslateButton.Content = "Dịch lại theo cách gom mới (1 request)";
+            _suppressDeactivateClose = false;
+        }
+    }
+
+    private void OpenStoryProfileButton_Click(object sender, RoutedEventArgs e)
+    {
+        _suppressDeactivateClose = true;
+        try
+        {
+            var win = new StoryProfileWindow();
+            win.Show();
+            win.Activate();
+        }
+        finally
+        {
             _suppressDeactivateClose = false;
         }
     }
@@ -514,8 +582,11 @@ public partial class RegionTranslationPopupWindow : Window
             : $"{token.Surface} → {token.Lemma}";
 
         var meta = new List<string> { $"Lemma: {token.Lemma}" };
-        if (_bubbles.Count > 1)
-            meta.Add($"Bong bóng [{bubbleIndex + 1}]");
+        var b = _bubbles[bubbleIndex].Bubble;
+        if (b.Kind == BubbleKind.TitleOrSfx)
+            meta.Add("Tiêu đề / SFX");
+        else if (_bubbles.Count > 1)
+            meta.Add($"Bong bóng [{b.Index}]");
         if (!string.IsNullOrWhiteSpace(token.Reading))
             meta.Add($"Đọc: {token.Reading}");
         if (existing != null)
@@ -580,8 +651,8 @@ public partial class RegionTranslationPopupWindow : Window
             bridge.Logger.Info("region_vocab_saved", engine: _languageCode, itemCount: saved.EncounterCount);
             RebuildBubbleCards();
             InspectToken(_selectedBubbleIndex, _selectedToken);
-            FooterHintText.Text = _bubbles.Count > 1
-                ? $"Đã lưu '{saved.Lemma}' từ bong bóng [{_selectedBubbleIndex + 1}] + ảnh cắt + thẻ Cloze (gặp {saved.EncounterCount} lần)."
+            FooterHintText.Text = targetBubble.Bubble.Index > 0
+                ? $"Đã lưu '{saved.Lemma}' từ [{targetBubble.Bubble.Index}] + ảnh cắt + thẻ Cloze (gặp {saved.EncounterCount} lần)."
                 : $"Đã lưu '{saved.Lemma}' kèm ngữ cảnh + thẻ Cloze (gặp {saved.EncounterCount} lần).";
         }
         finally

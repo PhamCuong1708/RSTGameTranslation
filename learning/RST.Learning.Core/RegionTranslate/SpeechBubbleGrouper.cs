@@ -67,10 +67,10 @@ public sealed record SpeechBubble(
 /// </summary>
 public static class SpeechBubbleGrouper
 {
-    private static readonly Regex TrailingHyphenRegex = new(@"[\p{L}]\s*(?:[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s*)+$", RegexOptions.Compiled);
+    private static readonly Regex TrailingHyphenRegex = new(@"[\p{L}]\s*(?:[/\\]?\s*[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s*)+$", RegexOptions.Compiled);
     private static readonly Regex LeadingLetterRegex = new(@"^[\p{L}]", RegexOptions.Compiled);
     private static readonly Regex IntraLineSpacedHyphenRegex = new(
-        @"([\p{L}]{2,})(?:\s*(?:[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s*){2,}|[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s+|\s+[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s*)([\p{L}]{2,})",
+        @"([\p{L}]{2,})(?:\s*[/\\]\s*[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s*|\s*(?:[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s*){2,}|[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s+|\s+[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s*)([\p{L}]{2,})",
         RegexOptions.Compiled);
 
     public static ReadingDirection ResolveDirection(ReadingDirection configured, string? sourceLanguage)
@@ -305,7 +305,7 @@ public static class SpeechBubbleGrouper
             if (TrailingHyphenRegex.IsMatch(current) && LeadingLetterRegex.IsMatch(line))
             {
                 int end = current.Length;
-                while (end > 0 && (char.IsWhiteSpace(current[end - 1]) || IsHyphenChar(current[end - 1])))
+                while (end > 0 && (char.IsWhiteSpace(current[end - 1]) || IsHyphenOrSlashChar(current[end - 1])))
                     end--;
                 if (end > 0 && end < current.Length)
                 {
@@ -628,99 +628,121 @@ public static class SpeechBubbleGrouper
     }
 
     /// <summary>
-    /// Orders OCR lines within a single bubble. If the bubble contains two or more side-by-side
-    /// sub-columns (e.g. a double-lobe manga bubble with two parallel text columns), reads each
-    /// sub-column completely top-to-bottom in the configured reading direction (right sub-column
-    /// first for RightToLeft, left sub-column first for LeftToRight) instead of interleaving by Y.
+    /// Orders OCR lines within a single bubble using vertical whitespace gutter (projection profile)
+    /// detection first: when a bubble contains two parallel sub-columns (e.g. a double-lobe manga
+    /// bubble), reads the entire Right sub-column top-to-bottom BEFORE the Left sub-column (when
+    /// RightToLeft), never interleaving lines purely by Y.
     /// </summary>
     public static List<OcrLineBox> OrderLinesInsideBubble(IReadOnlyList<OcrLineBox> lines, ReadingDirection direction)
     {
         if (lines.Count <= 1)
             return lines.ToList();
 
-        double refH = ComputeDialogueBaselineHeight(lines.ToList());
-        var sortedByY = lines.OrderBy(l => l.Top).ThenBy(l => l.Left).ToList();
-        var subColumns = new List<List<OcrLineBox>>();
+        var list = lines.ToList();
+        double refH = ComputeDialogueBaselineHeight(list);
 
-        foreach (var line in sortedByY)
+        // 1) Clean vertical whitespace gutter inside the bubble (X projection profile)
+        double minSubColGap = Math.Max(2.0, refH * 0.15);
+        if (TryFindWidestProjectionCut(list, l => l.Left, l => l.Right, minSubColGap, out double cutX))
         {
-            List<OcrLineBox>? bestCol = null;
-            double bestScore = double.MaxValue;
-
-            foreach (var col in subColumns)
+            var left = list.Where(l => l.CenterX < cutX).ToList();
+            var right = list.Where(l => l.CenterX >= cutX).ToList();
+            if (left.Count > 0 && right.Count > 0 && (left.Count >= 2 || right.Count >= 2))
             {
-                bool conflictsOnSameRow = col.Any(existing =>
+                var orderedLeft = OrderLinesInsideBubble(left, direction);
+                var orderedRight = OrderLinesInsideBubble(right, direction);
+                var combined = new List<OcrLineBox>(list.Count);
+                if (direction == ReadingDirection.RightToLeft)
                 {
-                    double vOv = Math.Min(line.Bottom, existing.Bottom) - Math.Max(line.Top, existing.Top);
-                    return vOv >= Math.Min(line.Height, existing.Height) * 0.45;
-                });
-                if (conflictsOnSameRow)
+                    combined.AddRange(orderedRight);
+                    combined.AddRange(orderedLeft);
+                }
+                else
+                {
+                    combined.AddRange(orderedLeft);
+                    combined.AddRange(orderedRight);
+                }
+                return combined;
+            }
+        }
+
+        // 2) Bridged 2-column bubble (e.g. one wide line spans over/under two side-by-side sub-columns):
+        // Find side-by-side line pairs on overlapping Y rows and compute their horizontal split line.
+        var midpoints = new List<double>();
+        for (int i = 0; i < list.Count; i++)
+        {
+            for (int j = i + 1; j < list.Count; j++)
+            {
+                var a = list[i];
+                var b = list[j];
+                double vOv = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Top, b.Top);
+                if (vOv < Math.Min(a.Height, b.Height) * 0.35)
                     continue;
 
-                double colLeft = col.Min(x => x.Left);
-                double colRight = col.Max(x => x.Right);
-                double colWidth = Math.Max(1, colRight - colLeft);
-                double colCenterX = (colLeft + colRight) * 0.5;
-
-                double hOverlap = Math.Min(line.Right, colRight) - Math.Max(line.Left, colLeft);
-                double minW = Math.Min(line.Width, colWidth);
-                double maxW = Math.Max(line.Width, colWidth);
-                double centerDx = Math.Abs(line.CenterX - colCenterX);
-
-                if (hOverlap >= minW * 0.25 && centerDx <= maxW * 0.65 + refH * 0.35)
+                var leftBox = a.Left <= b.Left ? a : b;
+                var rightBox = a.Left <= b.Left ? b : a;
+                double hGap = rightBox.Left - leftBox.Right;
+                if (hGap >= 2.0)
                 {
-                    double score = centerDx;
-                    if (score < bestScore)
-                    {
-                        bestScore = score;
-                        bestCol = col;
-                    }
+                    midpoints.Add((leftBox.Right + rightBox.Left) * 0.5);
+                }
+            }
+        }
+
+        if (midpoints.Count >= 2)
+        {
+            midpoints.Sort();
+            double splitX = midpoints[midpoints.Count / 2];
+
+            // Lines that truly straddle splitX stay as top/bottom bridge lines; others go to Left or Right sub-column
+            var topBridge = new List<OcrLineBox>();
+            var bottomBridge = new List<OcrLineBox>();
+            var leftCol = new List<OcrLineBox>();
+            var rightCol = new List<OcrLineBox>();
+
+            var nonBridges = list.Where(l => !(l.Left < splitX - refH * 0.4 && l.Right > splitX + refH * 0.4)).ToList();
+            double minSubY = nonBridges.Count > 0 ? nonBridges.Min(l => l.Top) : double.MinValue;
+
+            foreach (var l in list)
+            {
+                bool straddles = l.Left < splitX - refH * 0.4 && l.Right > splitX + refH * 0.4;
+                if (straddles)
+                {
+                    if (l.Top <= minSubY) topBridge.Add(l);
+                    else bottomBridge.Add(l);
+                }
+                else if (l.CenterX < splitX)
+                {
+                    leftCol.Add(l);
+                }
+                else
+                {
+                    rightCol.Add(l);
                 }
             }
 
-            if (bestCol != null)
-                bestCol.Add(line);
-            else
-                subColumns.Add(new List<OcrLineBox> { line });
-        }
-
-        bool isMultiColumnBubble = subColumns.Count >= 2 && subColumns.Any(c => c.Count >= 2);
-        if (!isMultiColumnBubble)
-        {
-            return sortedByY;
-        }
-
-        if (direction == ReadingDirection.RightToLeft)
-        {
-            subColumns.Sort((a, b) =>
+            if (leftCol.Count > 0 && rightCol.Count > 0 && (leftCol.Count >= 2 || rightCol.Count >= 2))
             {
-                double rightA = a.Max(x => x.Right);
-                double rightB = b.Max(x => x.Right);
-                return rightB.CompareTo(rightA);
-            });
-        }
-        else
-        {
-            subColumns.Sort((a, b) =>
-            {
-                double leftA = a.Min(x => x.Left);
-                double leftB = b.Min(x => x.Left);
-                return leftA.CompareTo(leftB);
-            });
-        }
-
-        var ordered = new List<OcrLineBox>(lines.Count);
-        foreach (var col in subColumns)
-        {
-            col.Sort((a, b) =>
-            {
-                int cmpY = a.Top.CompareTo(b.Top);
-                return cmpY != 0 ? cmpY : a.Left.CompareTo(b.Left);
-            });
-            ordered.AddRange(col);
+                var ordered = new List<OcrLineBox>(list.Count);
+                ordered.AddRange(topBridge.OrderBy(l => l.Top).ThenBy(l => l.Left));
+                var oLeft = leftCol.OrderBy(l => l.Top).ThenBy(l => l.Left).ToList();
+                var oRight = rightCol.OrderBy(l => l.Top).ThenBy(l => l.Left).ToList();
+                if (direction == ReadingDirection.RightToLeft)
+                {
+                    ordered.AddRange(oRight);
+                    ordered.AddRange(oLeft);
+                }
+                else
+                {
+                    ordered.AddRange(oLeft);
+                    ordered.AddRange(oRight);
+                }
+                ordered.AddRange(bottomBridge.OrderBy(l => l.Top).ThenBy(l => l.Left));
+                return ordered;
+            }
         }
 
-        return ordered;
+        return list.OrderBy(l => l.Top).ThenBy(l => l.Left).ToList();
     }
 
     /// <summary>
@@ -749,6 +771,11 @@ public static class SpeechBubbleGrouper
         var dialogues = bubbles.Where(b => b.Kind != BubbleKind.TitleOrSfx).ToList();
 
         var ordered = new List<SpeechBubble>(bubbles.Count);
+
+        // 1) Title/SFX blocks ALWAYS appear FIRST (unnumbered, Index = 0) when included in the selection
+        foreach (var t in titles)
+            ordered.Add(t with { Index = 0 });
+
         int dialogueNum = 0;
 
         if (dialogues.Count > 0)
@@ -793,10 +820,6 @@ public static class SpeechBubbleGrouper
                 }
             }
         }
-
-        // Title/SFX blocks stay unnumbered (Index = 0) at the end, never mixed into [1] [2] [3]...
-        foreach (var t in titles)
-            ordered.Add(t with { Index = 0 });
 
         return ordered;
     }
@@ -884,7 +907,7 @@ public static class SpeechBubbleGrouper
         return heights[Math.Clamp(idx, 0, heights.Count - 1)];
     }
 
-    private static bool IsHyphenChar(char c) => c is '-' or '\u00AD' or '\u2010' or '\u2011' or '\u2012' or '\u2013' or '\u2014' or '\u2212';
+    private static bool IsHyphenOrSlashChar(char c) => c is '-' or '/' or '\\' or '\u00AD' or '\u2010' or '\u2011' or '\u2012' or '\u2013' or '\u2014' or '\u2212';
 
     private static bool IsCjkLanguage(string? lang)
     {

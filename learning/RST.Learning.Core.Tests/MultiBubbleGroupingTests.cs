@@ -298,29 +298,29 @@ public sealed class MultiBubbleGroupingTests : IDisposable
             new("COUNCIL?", 268, 152, 92, 16),
 
             // Right double-lobe bubble (X ~ 460..665, Y ~ 68..164) with TWO parallel sub-columns (gap = 8px)
+            // Includes real-world OCR artifact "LASCI /--" + "VIOUS"
             new("Iyaa~ A MAN'S", 543, 68, 122, 16),
             new("HEART IS REALLY", 543, 88, 122, 16),
             new("EASY TO UNDER- -", 543, 108, 122, 16),
             new("STAND", 575, 128, 66, 16),
             new("OH MY", 460, 88, 75, 16),
             new("HOW", 468, 108, 67, 16),
-            new("LASCI-", 462, 128, 73, 16),
+            new("LASCI /--", 462, 128, 73, 16),
             new("VIOUS", 464, 148, 71, 16),
         };
 
         // Default manga reading order (Auto -> RightToLeft even for English source!)
         var rtl = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.Auto, "en");
 
-        // Exactly 4 numbered dialogue bubbles [1..4] + 1 unnumbered Title/SFX (Index = 0) at the end
+        // Title/SFX MUST appear FIRST (unnumbered, Index = 0), followed by [1..4] dialogue bubbles
         Assert.Equal(5, rtl.Count);
-        var dialogues = rtl.Where(b => b.Kind == BubbleKind.Dialogue).ToList();
-        var titles = rtl.Where(b => b.Kind == BubbleKind.TitleOrSfx).ToList();
+        Assert.Equal(BubbleKind.TitleOrSfx, rtl[0].Kind);
+        Assert.Equal(0, rtl[0].Index);
+        Assert.Equal("DISCOUNT NIPPLES", rtl[0].Text);
 
-        Assert.Equal(4, dialogues.Count);
-        Assert.Single(titles);
+        var dialogues = rtl.Skip(1).ToList();
+        Assert.All(dialogues, b => Assert.Equal(BubbleKind.Dialogue, b.Kind));
         Assert.Equal(new[] { 1, 2, 3, 4 }, dialogues.Select(b => b.Index).ToArray());
-        Assert.Equal(0, titles[0].Index);
-        Assert.Equal("DISCOUNT NIPPLES", titles[0].Text);
 
         // Exact expected dialogue order [1]..[4] (Right -> Middle -> Left-Top -> Left-Bottom)
         Assert.Equal("Iyaa~ A MAN'S HEART IS REALLY EASY TO UNDERSTAND OH MY HOW LASCIVIOUS", dialogues[0].Text);
@@ -354,12 +354,40 @@ public sealed class MultiBubbleGroupingTests : IDisposable
         Assert.DoesNotContain(leftTopTokens, t => t.Surface.Equals("ACTED", StringComparison.OrdinalIgnoreCase));
         Assert.Equal("distract", leftTopTokens.First(t => t.Surface.Equals("DISTRACTED", StringComparison.OrdinalIgnoreCase)).Lemma);
 
-        // Direct tokenizer guard: even if raw OCR text with "--" or "- -" reaches EnglishRuleTokenizer, it emits 1 chip
-        var directTokens = tokenizer.Tokenize("GET DISTR-- ACTED, UNDER- - STAND, LASCI- VIOUS")
+        // Direct tokenizer guard: even if raw OCR text with "--", "- -", or "/--" reaches EnglishRuleTokenizer, it emits 1 chip
+        var directTokens = tokenizer.Tokenize("GET DISTR-- ACTED, UNDER- - STAND, LASCI /-- VIOUS")
             .Where(t => t.IsContentWord)
             .Select(t => t.Surface)
             .ToList();
         Assert.Equal(new[] { "GET", "DISTRACTED", "UNDERSTAND", "LASCIVIOUS" }, directTokens);
+    }
+
+    [Fact]
+    public async Task ProperNounCasingNormalizer_FixesPaiseNToPaisen_AndHonorsStoryProfile()
+    {
+        var svc = new RegionTranslationService(_budgetGuard);
+        var bubble = new SpeechBubble(
+            1,
+            new[] { new OcrLineBox("WE'RE TALKING ABOUT PAISEN'S PEEPING INCIDENT, HMN?", 0, 0, 200, 20) },
+            "WE'RE TALKING ABOUT PAISEN'S PEEPING INCIDENT, HMN?",
+            new RectD(0, 0, 200, 20));
+
+        var result = await svc.TranslateBubblesAsync(
+            bubbles: new[] { bubble },
+            sourceLanguage: "English",
+            targetLanguage: "Vietnamese",
+            readingDirection: ReadingDirection.RightToLeft,
+            primaryService: "Groq",
+            primaryModel: "llama-3.3-70b-versatile",
+            basePrompt: ComicTranslationPrompt.Build("English", "Vietnamese", 1),
+            storyBundle: null,
+            recentPairs: null,
+            primaryTranslateRawAsync: (_, _) => Task.FromResult<string?>(
+                """{"text_blocks":[{"id":"region_0","text":"Chúng ta đang nói về vụ nhìn trộm của PaiseN mà, hửm?"}]}"""));
+
+        Assert.Contains("Paisen", result.TranslatedText);
+        Assert.DoesNotContain("PaiseN", result.TranslatedText);
+        Assert.Equal("Chúng ta đang nói về vụ nhìn trộm của Paisen mà, hửm?", result.Bubbles![0].TranslatedText);
     }
 
     public void Dispose()

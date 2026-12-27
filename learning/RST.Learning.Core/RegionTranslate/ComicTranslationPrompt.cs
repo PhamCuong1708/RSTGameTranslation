@@ -21,7 +21,7 @@ public static class ComicTranslationPrompt
                 Translation rules:
                 1. Translate the full meaning into natural spoken {{tgt}} that fits comic dialogue and tone. NEVER translate word-for-word in source word order.
                    - Example: "IS THIS THE STUDENT COUNCIL ROOM?" -> "Đây là phòng hội học sinh à?" (NEVER literal calques like "Là này cái phòng hội sinh viên?").
-                2. Normalize ALL-CAPS comic lettering into natural sentence case unless shouting is clearly intended.
+                2. Normalize ALL-CAPS comic lettering into natural sentence case unless shouting is clearly intended. For proper nouns/names in ALL CAPS (e.g. "PAISEN'S"), use clean Title Case ("Paisen", NEVER weird mid-word capitals like "PaiseN").
                 3. Silently fix minor OCR typos using sentence context.
                 4. Strictly obey any [STORY CONSISTENCY RULES] (character pronouns, directed A->B address forms, proper nouns, honorifics) appended below.
 
@@ -39,7 +39,7 @@ public static class ComicTranslationPrompt
             1. Translate each speech bubble separately into natural spoken {{tgt}} that fits comic dialogue and tone. NEVER translate word-for-word in source word order.
                - Example: "IS THIS THE STUDENT COUNCIL ROOM?" -> "Đây là phòng hội học sinh à?" (NEVER literal calques like "Là này cái phòng hội sinh viên?").
             2. Keep each bubble strictly separate by its number/id (region_0, region_1, ...). NEVER merge dialogue from different bubbles together, and NEVER add any commentary or explanations.
-            3. Normalize ALL-CAPS comic lettering into natural sentence case unless shouting is clearly intended, and silently fix minor OCR typos using context.
+            3. Normalize ALL-CAPS comic lettering into natural sentence case unless shouting is clearly intended, and silently fix minor OCR typos using context. For proper nouns/names in ALL CAPS (e.g. "PAISEN'S"), ALWAYS use clean Title Case ("Paisen", NEVER weird mid-word capitals like "PaiseN").
             4. Keep pronouns and tone consistent across all bubbles and strictly obey any [STORY CONSISTENCY RULES] appended below.
 
             Output format:
