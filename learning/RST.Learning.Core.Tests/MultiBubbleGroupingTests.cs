@@ -434,6 +434,125 @@ public sealed class MultiBubbleGroupingTests : IDisposable
         Assert.Equal("Chúng ta đang nói về vụ nhìn trộm của Paisen mà, hửm?", result.Bubbles![0].TranslatedText);
     }
 
+    [Fact]
+    public async Task Regression_WipeWipePanel_GroupsRepeatedSfxInReadingOrder_AndPromptEnforcesActionMeaning()
+    {
+        // Panel layout:
+        // - Right bubble:  "UWAHH" / "My first job..."
+        // - Middle SFX:    "WIPE" (large H=28) + "WIPE" (normal H=18) between bubbles
+        // - Left bubble:   "NNGH" / "This rag..."
+        var lines = new List<OcrLineBox>
+        {
+            new("UWAHH", 430, 40, 90, 16),
+            new("My first job...", 405, 62, 145, 16),
+            new("WIPE", 230, 58, 72, 28),
+            new("WIPE", 258, 92, 56, 18),
+            new("NNGH", 65, 50, 75, 16),
+            new("This rag...", 35, 72, 135, 16),
+        };
+
+        var rtl = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.Auto, "en");
+
+        // Exact order: [1] Right bubble -> [SFX] WIPE WIPE (unnumbered, in reading order!) -> [2] Left bubble
+        Assert.Equal(3, rtl.Count);
+
+        Assert.Equal(BubbleKind.Dialogue, rtl[0].Kind);
+        Assert.Equal(1, rtl[0].Index);
+        Assert.Equal("UWAHH My first job...", rtl[0].Text);
+
+        Assert.Equal(BubbleKind.Sfx, rtl[1].Kind);
+        Assert.Equal(0, rtl[1].Index);
+        Assert.Equal("WIPE WIPE", rtl[1].Text);
+
+        Assert.Equal(BubbleKind.Dialogue, rtl[2].Kind);
+        Assert.Equal(2, rtl[2].Index);
+        Assert.Equal("NNGH This rag...", rtl[2].Text);
+
+        // Prompt includes explicit SFX rule with WIPE WIPE -> Lau lau (NOT Xét)
+        string prompt = ComicTranslationPrompt.Build("English", "Vietnamese", rtl.Count);
+        Assert.Contains("WIPE WIPE", prompt);
+        Assert.Contains("Lau lau", prompt);
+        Assert.Contains("Xét", prompt);
+
+        // Single Groq request sends [1], [SFX] WIPE WIPE, [2] in exact popup order
+        var svc = new RegionTranslationService(_budgetGuard);
+        string? capturedJson = null;
+        var translated = await svc.TranslateBubblesAsync(
+            bubbles: rtl,
+            sourceLanguage: "English",
+            targetLanguage: "Vietnamese",
+            readingDirection: ReadingDirection.RightToLeft,
+            primaryService: "Groq",
+            primaryModel: "llama-3.3-70b-versatile",
+            basePrompt: prompt,
+            storyBundle: null,
+            recentPairs: null,
+            primaryTranslateRawAsync: (json, _) =>
+            {
+                capturedJson = json;
+                return Task.FromResult<string?>(
+                    """{"text_blocks":[{"id":"region_0","text":"[1] Oa, công việc đầu tiên của mình..."},{"id":"region_1","text":"[SFX] Lau lau"},{"id":"region_2","text":"[2] Ưm, cái giẻ này..."}]}""");
+            });
+
+        Assert.Equal(1, svc.ApiRequestCount);
+        Assert.Contains("[SFX] WIPE WIPE", capturedJson);
+        Assert.Equal("Lau lau", translated.Bubbles![1].TranslatedText);
+        Assert.Equal(0, translated.Bubbles[1].Index);
+        Assert.Equal(2, translated.Bubbles[2].Index);
+    }
+
+    [Fact]
+    public void OneTapVocabSave_CreatesOneWordAndOneCard_ReclickDoesNotDuplicate_AndUndoDeletesCleanly()
+    {
+        var vocabRepo = new VocabRepository(_db);
+        var cardRepo = new RSTGameTranslation.Learning.Core.SRS.FlashcardRepository(_db, vocabRepo);
+        var oneTap = new OneTapVocabService(vocabRepo);
+
+        var req = new SaveVocabRequest(
+            LanguageCode: "en",
+            Surface: "LASCIVIOUS",
+            Lemma: "lascivious",
+            Reading: string.Empty,
+            PartOfSpeech: "adj",
+            MeaningShort: "dâm đãng",
+            SourceSentence: "OH MY HOW LASCIVIOUS",
+            TranslatedSentence: "Ôi trời, thật dâm đãng",
+            ImageFilename: "crop.png",
+            StoryProfileId: null,
+            RstProfileName: "TestComic",
+            Status: VocabStatus.Learning);
+
+        // 1) First click on Unknown chip -> saves immediately + creates 1 Cloze card
+        var first = oneTap.HandleChipClick(req);
+        Assert.True(first.SavedNew);
+        Assert.True(first.CanUndo);
+        Assert.Equal(VocabStatus.Learning, first.Item.Status);
+        Assert.Equal(1, first.Item.EncounterCount);
+        Assert.Single(vocabRepo.SearchVocab(languageCode: "en"));
+        Assert.Equal(1, cardRepo.GetDueCards(DateTimeOffset.UtcNow.AddDays(1)).Count);
+
+        // 2) Re-click on already saved chip -> inspects only, NO duplicate, NO encounter bump
+        var second = oneTap.HandleChipClick(req);
+        Assert.False(second.SavedNew);
+        Assert.False(second.CanUndo);
+        Assert.Equal(first.Item.Id, second.Item.Id);
+        Assert.Equal(1, second.Item.EncounterCount);
+        Assert.Single(vocabRepo.SearchVocab(languageCode: "en"));
+        Assert.Equal(1, cardRepo.GetDueCards(DateTimeOffset.UtcNow.AddDays(1)).Count);
+
+        // 3) Undo -> cleanly deletes vocab item + encounter + Cloze card
+        Assert.True(oneTap.UndoOneTapSave(first.Item.Id));
+        Assert.Null(vocabRepo.FindByLanguageAndLemma("en", "lascivious"));
+        Assert.Empty(vocabRepo.SearchVocab(languageCode: "en"));
+        Assert.Empty(cardRepo.GetDueCards(DateTimeOffset.UtcNow.AddDays(1)));
+
+        // 4) Known word clicked -> inspect only, never auto-saved back to Learning
+        vocabRepo.SetStatus("en", "understand", VocabStatus.Known, "UNDERSTAND", string.Empty, "verb");
+        var knownClick = oneTap.HandleChipClick(req with { Surface = "UNDERSTAND", Lemma = "understand" });
+        Assert.False(knownClick.SavedNew);
+        Assert.Equal(VocabStatus.Known, knownClick.Item.Status);
+    }
+
     public void Dispose()
     {
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();

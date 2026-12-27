@@ -5,10 +5,12 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using RSTGameTranslation.Learning.Bridge;
 using RSTGameTranslation.Learning.Core.Dictionary;
 using RSTGameTranslation.Learning.Core.Models;
@@ -24,12 +26,12 @@ namespace RSTGameTranslation.Learning.UI;
 
 /// <summary>
 /// Compact non-obscuring side popup shown next to the user's dragged region.
-/// - Shows Title/SFX first (unnumbered) if included in the selection, followed by numbered
-///   dialogue bubbles [1]..[N] in reading order (default manga Right-to-Left).
-/// - Outside Edit Mode: zero merge/split clutter; clean clickable tokens + inline offline lookup.
-/// - Inside "Sửa gom" Edit Mode: click 2 cards to merge, or click inline ✂ divider to split,
-///   with 1-step Undo and a single bottom "Dịch lại (1 request)" button.
-/// - Displays active Story Profile name and a gentle hint if no characters/pronouns are declared yet.
+/// - True Chapter Title appears FIRST (unnumbered, "Tiêu đề"), followed by numbered dialogue
+///   bubbles [1]..[N] and in-panel SFX ("SFX", unnumbered) in exact manga reading order.
+/// - 1-Tap Save: clicking an Unknown token chip immediately saves it + creates a Cloze card
+///   with bubble crop, turns the chip yellow, and shows an inline Word Inspector directly under
+///   that bubble card with "Đã lưu: <word>" + 1-click Undo, offline meaning, TTS, and Known/Ignore.
+/// - Re-clicking a saved/Known/Ignored chip inspects only (no duplicate, no extra encounter).
 /// </summary>
 public partial class RegionTranslationPopupWindow : Window
 {
@@ -43,13 +45,19 @@ public partial class RegionTranslationPopupWindow : Window
 
     private static readonly SolidColorBrush BadgeBg = new(Color.FromRgb(0x25, 0x63, 0xEB));
     private static readonly SolidColorBrush TitleBadgeBg = new(Color.FromRgb(0x7C, 0x3A, 0xED));
+    private static readonly SolidColorBrush SfxBadgeBg = new(Color.FromRgb(0x0D, 0x94, 0x88));
     private static readonly SolidColorBrush MergeSelectedBorder = new(Color.FromRgb(0xF5, 0x9E, 0x0B));
+    private static readonly SolidColorBrush SavedToastBg = new(Color.FromRgb(0xEC, 0xFD, 0xF5));
+    private static readonly SolidColorBrush SavedToastBorder = new(Color.FromRgb(0x10, 0xB9, 0x81));
+    private static readonly SolidColorBrush SavedToastFg = new(Color.FromRgb(0x04, 0x78, 0x57));
 
     private readonly string _ocrEngine;
     private readonly string _sourceLanguageRaw;
     private readonly string _languageCode;
     private readonly byte[]? _croppedRegionPng;
     private readonly string _activeProfileName;
+    private readonly OneTapVocabService _oneTapVocab;
+    private readonly DispatcherTimer _undoToastTimer;
 
     private RegionTranslationResult _result;
     private List<TranslatedBubble> _bubbles;
@@ -61,6 +69,9 @@ public partial class RegionTranslationPopupWindow : Window
     private int _selectedBubbleIndex = -1;
     private TokenInfo? _selectedToken;
     private DictionaryLookupResult? _selectedLookup;
+    private long? _lastOneTapSavedVocabId;
+    private string? _lastOneTapSavedLemma;
+    private bool _showSavedToast;
     private bool _suppressDeactivateClose;
 
     public RegionTranslationPopupWindow(
@@ -79,7 +90,19 @@ public partial class RegionTranslationPopupWindow : Window
         _croppedRegionPng = croppedRegionPng;
         _activeProfileName = activeProfileName ?? string.Empty;
         _languageCode = TokenizerRegistry.NormalizeLanguageCode(sourceLanguage, result.SourceText);
+        _oneTapVocab = new OneTapVocabService(LearningBridge.Instance.Vocab);
         _bubbles = BuildInitialBubbleList(result);
+
+        _undoToastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+        _undoToastTimer.Tick += (_, _) =>
+        {
+            _undoToastTimer.Stop();
+            if (_showSavedToast)
+            {
+                _showSavedToast = false;
+                RebuildBubbleCards();
+            }
+        };
 
         var workArea = SystemParameters.WorkArea;
         double estHeight = Math.Min(560, Math.Max(280, 175 + _bubbles.Count * 110));
@@ -155,7 +178,7 @@ public partial class RegionTranslationPopupWindow : Window
 
         string cacheTag = _result.FromCache ? " [Cache]" : string.Empty;
         string modelTag = string.IsNullOrWhiteSpace(_result.EffectiveModel) ? string.Empty : $" ({_result.EffectiveModel})";
-        int dialogueCount = _bubbles.Count(b => b.Bubble.Kind != BubbleKind.TitleOrSfx);
+        int dialogueCount = _bubbles.Count(b => b.Bubble.Kind == BubbleKind.Dialogue);
         string countTag = dialogueCount > 1 ? $" • {dialogueCount} thoại" : string.Empty;
         EngineHeaderText.Text = $"OCR: {_ocrEngine} | {_result.EffectiveProvider}{modelTag}{cacheTag}{countTag} | Hồ sơ: {profileName}";
 
@@ -248,7 +271,8 @@ public partial class RegionTranslationPopupWindow : Window
             int bubbleIdx = i;
             var item = _bubbles[i];
             var tokens = perBubbleTokens[i];
-            bool isTitleOrSfx = item.Bubble.Kind == BubbleKind.TitleOrSfx;
+            bool isTitle = item.Bubble.Kind == BubbleKind.TitleOrSfx;
+            bool isSfx = item.Bubble.Kind == BubbleKind.Sfx;
             bool isSelectedForMerge = _isEditMode && _mergeFirstSelectedIndex == bubbleIdx;
 
             var card = new Border
@@ -274,16 +298,19 @@ public partial class RegionTranslationPopupWindow : Window
 
             var stack = new StackPanel();
 
-            // Clean badge row (ONLY badge; ZERO merge/split buttons outside edit mode!)
-            if (_bubbles.Count > 1 || isTitleOrSfx)
+            if (_bubbles.Count > 1 || isTitle || isSfx)
             {
-                string badgeText = isTitleOrSfx
-                    ? "Tiêu đề / SFX"
-                    : $"[{item.Bubble.Index}]";
+                string badgeText = isTitle
+                    ? "Tiêu đề"
+                    : isSfx
+                        ? "SFX"
+                        : $"[{item.Bubble.Index}]";
+
+                var badgeBg = isTitle ? TitleBadgeBg : isSfx ? SfxBadgeBg : BadgeBg;
 
                 var badge = new Border
                 {
-                    Background = isTitleOrSfx ? TitleBadgeBg : BadgeBg,
+                    Background = badgeBg,
                     CornerRadius = new CornerRadius(4),
                     Padding = new Thickness(7, 3, 7, 3),
                     Margin = new Thickness(0, 2, 0, 5),
@@ -299,7 +326,6 @@ public partial class RegionTranslationPopupWindow : Window
                 stack.Children.Add(badge);
             }
 
-            // Per-bubble Vietnamese translation
             if (!_result.MultiBubbleParseFallback)
             {
                 string transText = string.IsNullOrWhiteSpace(item.TranslatedText)
@@ -319,7 +345,6 @@ public partial class RegionTranslationPopupWindow : Window
 
             if (_isEditMode)
             {
-                // In Edit Mode: show lines with clickable split triggers between lines
                 for (int lineIdx = 0; lineIdx < item.Bubble.Lines.Count; lineIdx++)
                 {
                     if (lineIdx > 0)
@@ -352,7 +377,6 @@ public partial class RegionTranslationPopupWindow : Window
             }
             else
             {
-                // Normal reading mode: clickable color-coded source tokens for THIS bubble only
                 var wrap = new WrapPanel();
                 foreach (var token in tokens)
                 {
@@ -401,7 +425,7 @@ public partial class RegionTranslationPopupWindow : Window
                     }
 
                     chip.Child = label;
-                    chip.MouseLeftButtonUp += (_, _) => InspectToken(bubbleIdx, token);
+                    chip.MouseLeftButtonUp += (_, _) => OnTokenChipClicked(bubbleIdx, token);
                     wrap.Children.Add(chip);
                 }
 
@@ -410,7 +434,313 @@ public partial class RegionTranslationPopupWindow : Window
 
             card.Child = stack;
             BubblesStackPanel.Children.Add(card);
+
+            // Render inline Word Inspector DIRECTLY UNDER the bubble card containing the clicked word
+            if (!_isEditMode && _selectedBubbleIndex == bubbleIdx && _selectedToken != null)
+            {
+                BubblesStackPanel.Children.Add(BuildInlineWordInspector(_selectedToken, item));
+            }
         }
+    }
+
+    private Border BuildInlineWordInspector(TokenInfo token, TranslatedBubble bubbleItem)
+    {
+        var bgBrush = (System.Windows.Media.Brush)FindResource("BgBrush");
+        var borderBrush = (System.Windows.Media.Brush)FindResource("BorderBrush");
+        var mutedBrush = (System.Windows.Media.Brush)FindResource("MutedBrush");
+
+        var inspector = new Border
+        {
+            Background = bgBrush,
+            BorderBrush = (System.Windows.Media.Brush)FindResource("AccentBrush"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(9, 7, 9, 7),
+            Margin = new Thickness(4, -2, 4, 8)
+        };
+
+        var stack = new StackPanel();
+
+        // Compact 1-tap saved confirmation toast with 1-click Undo
+        if (_showSavedToast && _lastOneTapSavedVocabId.HasValue &&
+            string.Equals(_lastOneTapSavedLemma, token.Lemma, StringComparison.OrdinalIgnoreCase))
+        {
+            var toast = new Border
+            {
+                Background = SavedToastBg,
+                BorderBrush = SavedToastBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(7, 3, 7, 3),
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            var dock = new DockPanel { LastChildFill = true };
+            var undoBtn = new System.Windows.Controls.Button
+            {
+                Content = "Hoàn tác",
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(7, 1, 7, 1),
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            DockPanel.SetDock(undoBtn, Dock.Right);
+            undoBtn.Click += (_, _) => UndoLastOneTapSave();
+            dock.Children.Add(undoBtn);
+
+            dock.Children.Add(new TextBlock
+            {
+                Text = $"✓ Đã lưu: {token.Lemma} (+ thẻ Cloze)",
+                Foreground = SavedToastFg,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            toast.Child = dock;
+            stack.Children.Add(toast);
+        }
+
+        string title = string.Equals(token.Surface, token.Lemma, StringComparison.Ordinal)
+            ? token.Surface
+            : $"{token.Surface} → {token.Lemma}";
+        stack.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 14,
+            FontWeight = FontWeights.Bold,
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var existing = LearningBridge.Instance.Vocab.FindByLanguageAndLemma(_languageCode, token.Lemma);
+        var metaParts = new List<string> { $"Lemma: {token.Lemma}" };
+        if (!string.IsNullOrWhiteSpace(token.Reading))
+            metaParts.Add($"Đọc: {token.Reading}");
+        if (existing != null)
+            metaParts.Add(existing.Status switch
+            {
+                VocabStatus.Learning => "Đang học",
+                VocabStatus.Known => "Đã biết",
+                VocabStatus.Ignored => "Bỏ qua",
+                _ => "Chưa biết"
+            });
+
+        stack.Children.Add(new TextBlock
+        {
+            Text = string.Join(" | ", metaParts),
+            FontSize = 11,
+            Foreground = mutedBrush,
+            Margin = new Thickness(0, 1, 0, 5),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        string meaningText;
+        if (_selectedLookup == null || !_selectedLookup.IsDictionaryInstalled)
+        {
+            meaningText = "Chưa cài từ điển offline (mở Ctrl+Alt+H → Từ điển Offline để nạp 1 lần).";
+        }
+        else if (_selectedLookup.Entries.Count == 0)
+        {
+            meaningText = $"Không tìm thấy '{token.Lemma}' trong từ điển offline.";
+        }
+        else
+        {
+            var sb = new StringBuilder();
+            foreach (var entry in _selectedLookup.Entries.Take(4))
+                sb.AppendLine($"• [{entry.SourcePack}] {entry.MeaningPrimary}");
+            meaningText = sb.ToString().TrimEnd();
+        }
+
+        stack.Children.Add(new TextBlock
+        {
+            Text = meaningText,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 7)
+        });
+
+        // Action row: TTS + Known + Ignore (+ Undo if saved this session even after toast hides)
+        var actions = new WrapPanel();
+
+        var speakBtn = new System.Windows.Controls.Button
+        {
+            Content = "🔊 Phát âm",
+            FontSize = 11,
+            Padding = new Thickness(8, 3, 8, 3),
+            Margin = new Thickness(0, 0, 6, 0)
+        };
+        speakBtn.Click += async (_, _) => await SpeakWordAsync(token.Lemma);
+        actions.Children.Add(speakBtn);
+
+        var knownBtn = new System.Windows.Controls.Button
+        {
+            Content = "Đã biết",
+            FontSize = 11,
+            Padding = new Thickness(8, 3, 8, 3),
+            Margin = new Thickness(0, 0, 6, 0)
+        };
+        knownBtn.Click += (_, _) => SetTokenStatus(VocabStatus.Known);
+        actions.Children.Add(knownBtn);
+
+        var ignoreBtn = new System.Windows.Controls.Button
+        {
+            Content = "Bỏ qua",
+            FontSize = 11,
+            Padding = new Thickness(8, 3, 8, 3),
+            Margin = new Thickness(0, 0, 6, 0)
+        };
+        ignoreBtn.Click += (_, _) => SetTokenStatus(VocabStatus.Ignored);
+        actions.Children.Add(ignoreBtn);
+
+        if (!_showSavedToast && _lastOneTapSavedVocabId.HasValue &&
+            string.Equals(_lastOneTapSavedLemma, token.Lemma, StringComparison.OrdinalIgnoreCase))
+        {
+            var removeBtn = new System.Windows.Controls.Button
+            {
+                Content = "Hoàn tác lưu",
+                FontSize = 11,
+                Padding = new Thickness(8, 3, 8, 3)
+            };
+            removeBtn.Click += (_, _) => UndoLastOneTapSave();
+            actions.Children.Add(removeBtn);
+        }
+
+        stack.Children.Add(actions);
+        inspector.Child = stack;
+        return inspector;
+    }
+
+    private void OnTokenChipClicked(int bubbleIndex, TokenInfo token)
+    {
+        if (bubbleIndex < 0 || bubbleIndex >= _bubbles.Count)
+            return;
+
+        _suppressDeactivateClose = true;
+        try
+        {
+            _selectedBubbleIndex = bubbleIndex;
+            _selectedToken = token;
+
+            var bridge = LearningBridge.Instance;
+            _selectedLookup = bridge.Dictionary.Lookup(_languageCode, token.Lemma, token.Surface);
+
+            var targetBubble = _bubbles[bubbleIndex];
+            string sourceSentence = targetBubble.Bubble.Text;
+            string translatedSentence = !string.IsNullOrWhiteSpace(targetBubble.TranslatedText)
+                ? targetBubble.TranslatedText
+                : _result.TranslatedText;
+
+            string shortMeaning = _selectedLookup?.Entries.FirstOrDefault()?.MeaningPrimary ?? string.Empty;
+            long? storyProfileId = null;
+            try { storyProfileId = bridge.GetActiveStoryBundle().Profile.Id; } catch { }
+
+            // Check before saving so we only write the crop PNG when actually saving a new word
+            var existing = bridge.Vocab.FindByLanguageAndLemma(_languageCode, token.Lemma);
+            string cropFile = (existing == null || existing.Status == VocabStatus.Unknown)
+                ? SaveBubbleCrop(_croppedRegionPng, targetBubble.Bubble.Bounds, _bubbles.Count > 1, bridge.Paths.MediaDirectory)
+                : string.Empty;
+
+            var outcome = _oneTapVocab.HandleChipClick(new SaveVocabRequest(
+                LanguageCode: _languageCode,
+                Surface: token.Surface,
+                Lemma: token.Lemma,
+                Reading: token.Reading,
+                PartOfSpeech: token.PartOfSpeech,
+                MeaningShort: shortMeaning,
+                SourceSentence: sourceSentence,
+                TranslatedSentence: translatedSentence,
+                ImageFilename: cropFile,
+                StoryProfileId: storyProfileId,
+                RstProfileName: _activeProfileName,
+                Status: VocabStatus.Learning));
+
+            if (outcome.SavedNew)
+            {
+                _lastOneTapSavedVocabId = outcome.Item.Id;
+                _lastOneTapSavedLemma = outcome.Item.Lemma;
+                _showSavedToast = true;
+                _undoToastTimer.Stop();
+                _undoToastTimer.Start();
+                bridge.Logger.Info("region_vocab_onetap_saved", engine: _languageCode, itemCount: outcome.Item.EncounterCount);
+                FooterHintText.Text = $"Đã lưu '{outcome.Item.Lemma}' (+ thẻ Cloze). Bấm Hoàn tác nếu bấm nhầm.";
+            }
+            else
+            {
+                _showSavedToast = false;
+                _undoToastTimer.Stop();
+                FooterHintText.Text = $"Đang tra '{token.Lemma}' • Esc hoặc bấm ngoài để đóng";
+            }
+
+            RebuildBubbleCards();
+        }
+        finally
+        {
+            _suppressDeactivateClose = false;
+        }
+    }
+
+    private void UndoLastOneTapSave()
+    {
+        if (!_lastOneTapSavedVocabId.HasValue)
+            return;
+
+        _undoToastTimer.Stop();
+        string undoneWord = _lastOneTapSavedLemma ?? string.Empty;
+        _oneTapVocab.UndoOneTapSave(_lastOneTapSavedVocabId.Value);
+        _lastOneTapSavedVocabId = null;
+        _lastOneTapSavedLemma = null;
+        _showSavedToast = false;
+        FooterHintText.Text = $"Đã hoàn tác lưu '{undoneWord}'.";
+        RebuildBubbleCards();
+    }
+
+    private async Task SpeakWordAsync(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return;
+
+        _suppressDeactivateClose = true;
+        try
+        {
+            string ttsService = ConfigManager.Instance.GetTtsService();
+            bool ok = ttsService switch
+            {
+                "ElevenLabs" => await ElevenLabsService.Instance.SpeakText(text),
+                "Google Cloud TTS" => await GoogleTTSService.Instance.SpeakText(text),
+                "Supertonic" => await SupertonicTTSService.Instance.SpeakText(text),
+                _ => await WindowsTTSService.Instance.SpeakText(text)
+            };
+            if (!ok)
+                FooterHintText.Text = $"Không phát âm được qua {ttsService}.";
+        }
+        catch (Exception ex)
+        {
+            LearningBridge.Instance.Logger.Error("region_tts_failed", ex.GetType().Name);
+        }
+        finally
+        {
+            _suppressDeactivateClose = false;
+        }
+    }
+
+    private void SetTokenStatus(VocabStatus status)
+    {
+        if (_selectedToken == null)
+            return;
+
+        _undoToastTimer.Stop();
+        _showSavedToast = false;
+        _lastOneTapSavedVocabId = null;
+        _lastOneTapSavedLemma = null;
+
+        LearningBridge.Instance.Vocab.SetStatus(
+            _languageCode,
+            _selectedToken.Lemma,
+            status,
+            _selectedToken.Surface,
+            _selectedToken.Reading,
+            _selectedToken.PartOfSpeech);
+
+        FooterHintText.Text = $"Đã đánh dấu '{_selectedToken.Lemma}'.";
+        RebuildBubbleCards();
     }
 
     private void ToggleEditModeButton_Click(object sender, RoutedEventArgs e)
@@ -420,7 +750,7 @@ public partial class RegionTranslationPopupWindow : Window
         if (_isEditMode)
         {
             _selectedToken = null;
-            WordInspectorBorder.Visibility = Visibility.Collapsed;
+            _selectedBubbleIndex = -1;
         }
         RenderAll();
     }
@@ -456,8 +786,8 @@ public partial class RegionTranslationPopupWindow : Window
         {
             if (i == first)
             {
-                BubbleKind kind = (current[first].Kind == BubbleKind.TitleOrSfx && current[second].Kind == BubbleKind.TitleOrSfx)
-                    ? BubbleKind.TitleOrSfx
+                BubbleKind kind = current[first].Kind == current[second].Kind
+                    ? current[first].Kind
                     : BubbleKind.Dialogue;
                 string joined = SpeechBubbleGrouper.JoinLinesWithHyphenFix(combinedLines.Select(l => l.Text).ToList(), _sourceLanguageRaw);
                 double minX = combinedLines.Min(l => l.Left);
@@ -502,7 +832,7 @@ public partial class RegionTranslationPopupWindow : Window
         var list = new List<SpeechBubble>(items.Count);
         foreach (var b in items)
         {
-            int idx = b.Kind == BubbleKind.TitleOrSfx ? 0 : ++num;
+            int idx = b.Kind == BubbleKind.Dialogue ? ++num : 0;
             list.Add(b with { Index = idx });
         }
         return list;
@@ -514,7 +844,6 @@ public partial class RegionTranslationPopupWindow : Window
         _hasPendingGroupingEdit = true;
         _selectedBubbleIndex = -1;
         _selectedToken = null;
-        WordInspectorBorder.Visibility = Visibility.Collapsed;
         RenderAll();
     }
 
@@ -567,120 +896,6 @@ public partial class RegionTranslationPopupWindow : Window
         {
             _suppressDeactivateClose = false;
         }
-    }
-
-    private void InspectToken(int bubbleIndex, TokenInfo token)
-    {
-        _selectedBubbleIndex = bubbleIndex;
-        _selectedToken = token;
-        var bridge = LearningBridge.Instance;
-        _selectedLookup = bridge.Dictionary.Lookup(_languageCode, token.Lemma, token.Surface);
-        var existing = bridge.Vocab.FindByLanguageAndLemma(_languageCode, token.Lemma);
-
-        SelectedWordTitle.Text = string.Equals(token.Surface, token.Lemma, StringComparison.Ordinal)
-            ? token.Surface
-            : $"{token.Surface} → {token.Lemma}";
-
-        var meta = new List<string> { $"Lemma: {token.Lemma}" };
-        var b = _bubbles[bubbleIndex].Bubble;
-        if (b.Kind == BubbleKind.TitleOrSfx)
-            meta.Add("Tiêu đề / SFX");
-        else if (_bubbles.Count > 1)
-            meta.Add($"Bong bóng [{b.Index}]");
-        if (!string.IsNullOrWhiteSpace(token.Reading))
-            meta.Add($"Đọc: {token.Reading}");
-        if (existing != null)
-            meta.Add($"Đã gặp {existing.EncounterCount} lần");
-        SelectedWordMeta.Text = string.Join(" | ", meta);
-
-        if (!_selectedLookup.IsDictionaryInstalled)
-        {
-            SelectedWordMeaning.Text = "Chưa cài từ điển offline (mở Ctrl+Alt+H → Từ điển Offline để nạp 1 lần).";
-        }
-        else if (_selectedLookup.Entries.Count == 0)
-        {
-            SelectedWordMeaning.Text = $"Không tìm thấy '{token.Lemma}' trong từ điển offline.";
-        }
-        else
-        {
-            var sb = new StringBuilder();
-            foreach (var entry in _selectedLookup.Entries.Take(4))
-            {
-                sb.AppendLine($"• [{entry.SourcePack}] {entry.MeaningPrimary}");
-            }
-            SelectedWordMeaning.Text = sb.ToString().TrimEnd();
-        }
-
-        WordInspectorBorder.Visibility = Visibility.Visible;
-    }
-
-    private void SaveWordButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_selectedToken == null || _selectedBubbleIndex < 0 || _selectedBubbleIndex >= _bubbles.Count)
-            return;
-
-        _suppressDeactivateClose = true;
-        try
-        {
-            var bridge = LearningBridge.Instance;
-            var targetBubble = _bubbles[_selectedBubbleIndex];
-            string sourceSentence = targetBubble.Bubble.Text;
-            string translatedSentence = !string.IsNullOrWhiteSpace(targetBubble.TranslatedText)
-                ? targetBubble.TranslatedText
-                : _result.TranslatedText;
-
-            string cropFile = SaveBubbleCrop(_croppedRegionPng, targetBubble.Bubble.Bounds, _bubbles.Count > 1, bridge.Paths.MediaDirectory);
-            string shortMeaning = _selectedLookup?.Entries.FirstOrDefault()?.MeaningPrimary ?? string.Empty;
-            long? storyProfileId = null;
-            try { storyProfileId = bridge.GetActiveStoryBundle().Profile.Id; } catch { }
-
-            var saved = bridge.Vocab.SaveOrIncrementEncounter(new SaveVocabRequest(
-                LanguageCode: _languageCode,
-                Surface: _selectedToken.Surface,
-                Lemma: _selectedToken.Lemma,
-                Reading: _selectedToken.Reading,
-                PartOfSpeech: _selectedToken.PartOfSpeech,
-                MeaningShort: shortMeaning,
-                SourceSentence: sourceSentence,
-                TranslatedSentence: translatedSentence,
-                ImageFilename: cropFile,
-                StoryProfileId: storyProfileId,
-                RstProfileName: _activeProfileName,
-                Status: VocabStatus.Learning));
-
-            bridge.Logger.Info("region_vocab_saved", engine: _languageCode, itemCount: saved.EncounterCount);
-            RebuildBubbleCards();
-            InspectToken(_selectedBubbleIndex, _selectedToken);
-            FooterHintText.Text = targetBubble.Bubble.Index > 0
-                ? $"Đã lưu '{saved.Lemma}' từ [{targetBubble.Bubble.Index}] + ảnh cắt + thẻ Cloze (gặp {saved.EncounterCount} lần)."
-                : $"Đã lưu '{saved.Lemma}' kèm ngữ cảnh + thẻ Cloze (gặp {saved.EncounterCount} lần).";
-        }
-        finally
-        {
-            _suppressDeactivateClose = false;
-        }
-    }
-
-    private void MarkKnownButton_Click(object sender, RoutedEventArgs e) => SetTokenStatus(VocabStatus.Known);
-    private void MarkIgnoredButton_Click(object sender, RoutedEventArgs e) => SetTokenStatus(VocabStatus.Ignored);
-
-    private void SetTokenStatus(VocabStatus status)
-    {
-        if (_selectedToken == null)
-            return;
-
-        LearningBridge.Instance.Vocab.SetStatus(
-            _languageCode,
-            _selectedToken.Lemma,
-            status,
-            _selectedToken.Surface,
-            _selectedToken.Reading,
-            _selectedToken.PartOfSpeech);
-
-        RebuildBubbleCards();
-        if (_selectedBubbleIndex >= 0 && _selectedBubbleIndex < _bubbles.Count)
-            InspectToken(_selectedBubbleIndex, _selectedToken);
-        FooterHintText.Text = $"Đã đánh dấu '{_selectedToken.Lemma}'.";
     }
 
     private static string SaveBubbleCrop(byte[]? regionPngBytes, RectD bubbleBounds, bool cropToBubble, string mediaDir)

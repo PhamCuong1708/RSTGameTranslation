@@ -17,7 +17,8 @@ public enum ReadingDirection
 public enum BubbleKind
 {
     Dialogue = 0,
-    TitleOrSfx = 1
+    TitleOrSfx = 1,
+    Sfx = 2
 }
 
 /// <summary>
@@ -155,42 +156,68 @@ public static class SpeechBubbleGrouper
 
         double dialogueH = ComputeDialogueBaselineHeight(validLines);
 
-        // Step 1: Separate ONLY genuinely oversized & spatially isolated Title/SFX lines
-        var titleLines = new List<OcrLineBox>();
-        var dialogueLines = new List<OcrLineBox>();
-        if (validLines.Count >= 3)
+        // Step 1A: Detect repeated identical 1-word SFX (e.g. "WIPE" + "WIPE" near each other)
+        // BEFORE size-splitting, because one copy may be drawn larger than the other.
+        var consumedAsSfx = new HashSet<int>();
+        var sfxGroups = new List<List<OcrLineBox>>();
+        ExtractRepeatedSfxGroups(validLines, dialogueH, consumedAsSfx, sfxGroups);
+
+        var remainingLines = new List<OcrLineBox>();
+        for (int i = 0; i < validLines.Count; i++)
         {
-            var normalSized = validLines.Where(l => l.Height < dialogueH * 1.65).ToList();
-            foreach (var line in validLines)
+            if (!consumedAsSfx.Contains(i))
+                remainingLines.Add(validLines[i]);
+        }
+
+        // Step 1B: Separate genuinely oversized & spatially isolated lines from normal dialogue
+        var oversizedIsolated = new List<OcrLineBox>();
+        var dialogueLines = new List<OcrLineBox>();
+        if (remainingLines.Count >= 3)
+        {
+            var normalSized = remainingLines.Where(l => l.Height < dialogueH * 1.65).ToList();
+            foreach (var line in remainingLines)
             {
                 bool isOversized = line.Height >= dialogueH * 1.65;
                 if (isOversized && normalSized.Count > 0 && !IsAttachedToDialogueColumn(line, normalSized, dialogueH))
-                    titleLines.Add(line);
+                    oversizedIsolated.Add(line);
                 else
                     dialogueLines.Add(line);
             }
 
-            if (dialogueLines.Count == 0)
+            if (dialogueLines.Count == 0 && sfxGroups.Count == 0)
             {
-                dialogueLines.AddRange(titleLines);
-                titleLines.Clear();
+                dialogueLines.AddRange(oversizedIsolated);
+                oversizedIsolated.Clear();
             }
         }
         else
         {
-            dialogueLines.AddRange(validLines);
+            dialogueLines.AddRange(remainingLines);
         }
 
         ReadingDirection effectiveDirection = ResolveDirection(configuredDirection, sourceLanguage);
         var unsortedBubbles = new List<SpeechBubble>();
 
-        if (titleLines.Count > 0)
+        double minDialogueY = dialogueLines.Count > 0
+            ? dialogueLines.Min(l => l.Top)
+            : double.MaxValue;
+
+        // Add grouped repeated SFX (e.g. "WIPE WIPE") as BubbleKind.Sfx (stays in reading order!)
+        foreach (var grp in sfxGroups)
         {
-            double titleH = ComputeDialogueBaselineHeight(titleLines);
-            var titleGroups = PartitionByProjectionAndCluster(titleLines, titleH);
-            foreach (var grp in titleGroups)
+            unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.Sfx, isKnownWord));
+        }
+
+        // Classify each oversized isolated cluster as Chapter Title (top multi-word non-repeated) vs In-Panel SFX
+        if (oversizedIsolated.Count > 0)
+        {
+            double titleH = ComputeDialogueBaselineHeight(oversizedIsolated);
+            var overGroups = PartitionByProjectionAndCluster(oversizedIsolated, titleH);
+            foreach (var grp in overGroups)
             {
-                unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.TitleOrSfx, isKnownWord));
+                var built = BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.TitleOrSfx, isKnownWord);
+                bool isTrueTopTitle = IsTrueChapterTitle(built, minDialogueY, dialogueH);
+                unsortedBubbles.Add(isTrueTopTitle ? built : built with { Kind = BubbleKind.Sfx });
             }
         }
 
@@ -206,6 +233,140 @@ public static class SpeechBubbleGrouper
         }
 
         return SortBubblesInReadingOrder(unsortedBubbles, effectiveDirection);
+    }
+
+    private static void ExtractRepeatedSfxGroups(
+        List<OcrLineBox> lines,
+        double dialogueH,
+        HashSet<int> consumed,
+        List<List<OcrLineBox>> sfxGroups)
+    {
+        // Identify standalone 1-word ALL-CAPS / katakana SFX candidates (e.g. "WIPE", "RUB", "THUMP")
+        var candidatesByWord = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < lines.Count; i++)
+        {
+            string word = lines[i].Text.Trim().TrimEnd('!', '~', '.');
+            if (!IsStandaloneSfxWord(word))
+                continue;
+
+            // Skip if this line is tightly embedded vertically inside a normal multi-line dialogue bubble
+            if (IsTightlyInsideDialogueColumn(i, lines, dialogueH))
+                continue;
+
+            if (!candidatesByWord.TryGetValue(word, out var idxList))
+            {
+                idxList = new List<int>();
+                candidatesByWord[word] = idxList;
+            }
+            idxList.Add(i);
+        }
+
+        double maxSfxPairDist = Math.Max(48.0, dialogueH * 6.0);
+        foreach (var kv in candidatesByWord)
+        {
+            var indices = kv.Value;
+            if (indices.Count < 2)
+                continue;
+
+            // Group nearby identical SFX words into a single SFX cluster (e.g. "WIPE" + "WIPE" -> "WIPE WIPE")
+            var visited = new HashSet<int>();
+            foreach (int start in indices)
+            {
+                if (visited.Contains(start))
+                    continue;
+
+                var cluster = new List<int> { start };
+                visited.Add(start);
+                bool added;
+                do
+                {
+                    added = false;
+                    foreach (int other in indices)
+                    {
+                        if (visited.Contains(other))
+                            continue;
+
+                        bool nearAny = cluster.Any(cIdx =>
+                        {
+                            var a = lines[cIdx];
+                            var b = lines[other];
+                            double dx = Math.Max(0, Math.Max(a.Left - b.Right, b.Left - a.Right));
+                            double dy = Math.Max(0, Math.Max(a.Top - b.Bottom, b.Top - a.Bottom));
+                            return dx <= maxSfxPairDist && dy <= maxSfxPairDist;
+                        });
+                        if (nearAny)
+                        {
+                            cluster.Add(other);
+                            visited.Add(other);
+                            added = true;
+                        }
+                    }
+                }
+                while (added);
+
+                if (cluster.Count >= 2)
+                {
+                    var groupBoxes = new List<OcrLineBox>(cluster.Count);
+                    foreach (int idx in cluster)
+                    {
+                        consumed.Add(idx);
+                        groupBoxes.Add(lines[idx]);
+                    }
+                    sfxGroups.Add(groupBoxes);
+                }
+            }
+        }
+    }
+
+    private static bool IsStandaloneSfxWord(string word)
+    {
+        if (string.IsNullOrWhiteSpace(word) || word.Contains(' '))
+            return false;
+        if (word.Length < 2 || word.Length > 14)
+            return false;
+        // ALL-CAPS English SFX (e.g. "WIPE", "BAM", "THUD") or Katakana SFX
+        bool allCapsLatin = word.All(c => (c >= 'A' && c <= 'Z') || c == '-');
+        bool allKatakana = word.All(c => (c >= '\u30A0' && c <= '\u30FF') || c == 'ー');
+        return allCapsLatin || allKatakana;
+    }
+
+    private static bool IsTightlyInsideDialogueColumn(int idx, List<OcrLineBox> lines, double dialogueH)
+    {
+        var target = lines[idx];
+        string targetWord = target.Text.Trim().TrimEnd('!', '~', '.');
+        for (int j = 0; j < lines.Count; j++)
+        {
+            if (j == idx)
+                continue;
+            var other = lines[j];
+            string otherWord = other.Text.Trim().TrimEnd('!', '~', '.');
+            if (string.Equals(targetWord, otherWord, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            double vGap = Math.Max(0, Math.Max(target.Top - other.Bottom, other.Top - target.Bottom));
+            double hOverlap = Math.Min(target.Right, other.Right) - Math.Max(target.Left, other.Left);
+            if (vGap <= dialogueH * 0.75 && hOverlap > 0)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsTrueChapterTitle(SpeechBubble bubble, double minDialogueY, double dialogueH)
+    {
+        // A true chapter/panel title sits near the top of the selection AND has >= 2 distinct words
+        // (e.g. "DISCOUNT NIPPLES"), not a single SFX word or repeated SFX like "WIPE WIPE".
+        if (bubble.Bounds.Y > minDialogueY + dialogueH * 0.5)
+            return false;
+
+        string[] words = bubble.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length < 2)
+            return false;
+
+        var distinctWords = words
+            .Select(w => w.TrimEnd('!', '~', '.'))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Count();
+        return distinctWords >= 2;
     }
 
     private static bool IsAttachedToDialogueColumn(OcrLineBox candidate, List<OcrLineBox> normalLines, double dialogueH)
@@ -298,7 +459,7 @@ public static class SpeechBubbleGrouper
         var numbered = new List<SpeechBubble>(items.Count);
         foreach (var b in items)
         {
-            int idx = b.Kind == BubbleKind.TitleOrSfx ? 0 : ++dialogueNum;
+            int idx = b.Kind == BubbleKind.Dialogue ? ++dialogueNum : 0;
             numbered.Add(b with { Index = idx });
         }
         return numbered;
@@ -864,19 +1025,20 @@ public static class SpeechBubbleGrouper
             .OrderBy(b => b.Bounds.Y)
             .ThenBy(b => direction == ReadingDirection.RightToLeft ? -(b.Bounds.X + b.Bounds.Width) : b.Bounds.X)
             .ToList();
-        var dialogues = bubbles.Where(b => b.Kind != BubbleKind.TitleOrSfx).ToList();
+        // Dialogue AND in-panel SFX are sorted TOGETHER in reading order; only Dialogue is numbered 1..N
+        var inPanelItems = bubbles.Where(b => b.Kind != BubbleKind.TitleOrSfx).ToList();
 
         var ordered = new List<SpeechBubble>(bubbles.Count);
 
-        // Title/SFX blocks ALWAYS appear FIRST (unnumbered, Index = 0)
+        // True chapter titles ALWAYS appear FIRST (unnumbered, Index = 0)
         foreach (var t in titles)
             ordered.Add(t with { Index = 0 });
 
         int dialogueNum = 0;
 
-        if (dialogues.Count > 0)
+        if (inPanelItems.Count > 0)
         {
-            var rowTiers = SplitIntoHorizontalRowTiers(dialogues);
+            var rowTiers = SplitIntoHorizontalRowTiers(inPanelItems);
             foreach (var tier in rowTiers)
             {
                 var columns = GroupBubblesIntoColumns(tier);
@@ -911,8 +1073,11 @@ public static class SpeechBubbleGrouper
                             : a.Bounds.X.CompareTo(b.Bounds.X);
                     });
 
-                    foreach (var bubble in col)
-                        ordered.Add(bubble with { Index = ++dialogueNum });
+                    foreach (var item in col)
+                    {
+                        int idx = item.Kind == BubbleKind.Dialogue ? ++dialogueNum : 0;
+                        ordered.Add(item with { Index = idx });
+                    }
                 }
             }
         }

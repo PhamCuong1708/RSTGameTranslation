@@ -124,7 +124,7 @@ public sealed class RegionTranslationService
         {
             if (string.IsNullOrWhiteSpace(b.Text))
                 continue;
-            int idx = b.Kind == BubbleKind.TitleOrSfx ? 0 : ++dialogueCounter;
+            int idx = b.Kind == BubbleKind.Dialogue ? ++dialogueCounter : 0;
             validBubbles.Add(b with { Index = idx, Text = b.Text.Trim() });
         }
 
@@ -172,9 +172,12 @@ public sealed class RegionTranslationService
             : validBubbles.Select((b, idx) => new
             {
                 id = $"region_{idx}",
-                text = b.Kind == BubbleKind.TitleOrSfx
-                    ? (IsLikelyChapterTitle(b.Text) ? $"[TITLE] {b.Text}" : $"[SFX] {b.Text}")
-                    : $"[{b.Index}] {b.Text}"
+                text = b.Kind switch
+                {
+                    BubbleKind.TitleOrSfx => $"[TITLE] {b.Text}",
+                    BubbleKind.Sfx => $"[SFX] {b.Text}",
+                    _ => $"[{b.Index}] {b.Text}"
+                }
             }).ToArray();
 
         var payload = new

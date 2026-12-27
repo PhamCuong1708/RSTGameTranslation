@@ -113,30 +113,8 @@
                     <TextBlock x:Name="CombinedFallbackText" FontSize="14.5" FontWeight="SemiBold" TextWrapping="Wrap"/>
                 </Border>
 
-                <!-- Per-bubble cards (Title/SFX first if present, then [1] [2] [3] [4] in RTL reading order) -->
+                <!-- Per-bubble cards (Title first, then [1]/[SFX]/[2] in RTL order; inline Word Inspector renders right under the clicked bubble) -->
                 <StackPanel x:Name="BubblesStackPanel" Margin="0,6,0,0"/>
-
-                <!-- Inline Word Inspector (shown ONLY after clicking a word in any bubble) -->
-                <Border x:Name="WordInspectorBorder"
-                        Visibility="Collapsed"
-                        Background="{DynamicResource BgBrush}"
-                        BorderBrush="{DynamicResource BorderBrush}"
-                        BorderThickness="1"
-                        CornerRadius="6"
-                        Padding="8"
-                        Margin="0,4,0,6">
-                    <StackPanel>
-                        <TextBlock x:Name="SelectedWordTitle" FontSize="14" FontWeight="Bold" TextWrapping="Wrap"/>
-                        <TextBlock x:Name="SelectedWordMeta" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,1,0,5" TextWrapping="Wrap"/>
-                        <TextBlock x:Name="SelectedWordMeaning" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"/>
-
-                        <WrapPanel>
-                            <Button Content="Lưu từ (+ thẻ Cloze)" Padding="8,4" Margin="0,0,6,0" Click="SaveWordButton_Click"/>
-                            <Button Content="Đã biết" Padding="8,4" Margin="0,0,6,0" Click="MarkKnownButton_Click"/>
-                            <Button Content="Bỏ qua" Padding="8,4" Click="MarkIgnoredButton_Click"/>
-                        </WrapPanel>
-                    </StackPanel>
-                </Border>
 
                 <!-- Single bottom Re-translate button (shown ONLY after user edits bubble grouping) -->
                 <Button x:Name="RetranslateButton"
