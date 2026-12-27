@@ -118,10 +118,15 @@ public sealed class RegionTranslationService
         bool allowExplicitGoogleFallback = true,
         bool enforceBudgetHere = false)
     {
-        var validBubbles = (bubbles ?? Array.Empty<SpeechBubble>())
-            .Where(b => !string.IsNullOrWhiteSpace(b.Text))
-            .Select((b, idx) => b with { Index = idx + 1, Text = b.Text.Trim() })
-            .ToList();
+        int dialogueCounter = 0;
+        var validBubbles = new List<SpeechBubble>();
+        foreach (var b in bubbles ?? Array.Empty<SpeechBubble>())
+        {
+            if (string.IsNullOrWhiteSpace(b.Text))
+                continue;
+            int idx = b.Kind == BubbleKind.TitleOrSfx ? 0 : ++dialogueCounter;
+            validBubbles.Add(b with { Index = idx, Text = b.Text.Trim() });
+        }
 
         if (validBubbles.Count == 0)
         {
@@ -164,7 +169,11 @@ public sealed class RegionTranslationService
 
         var textBlocks = validBubbles.Count == 1
             ? new[] { new { id = "region_0", text = validBubbles[0].Text } }
-            : validBubbles.Select((b, idx) => new { id = $"region_{idx}", text = $"[{idx + 1}] {b.Text}" }).ToArray();
+            : validBubbles.Select((b, idx) => new
+            {
+                id = $"region_{idx}",
+                text = b.Kind == BubbleKind.TitleOrSfx ? $"[SFX] {b.Text}" : $"[{b.Index}] {b.Text}"
+            }).ToArray();
 
         var payload = new
         {
@@ -504,7 +513,7 @@ public sealed class RegionTranslationService
         for (int i = 0; i < bubbles.Count; i++)
         {
             string t = i < translations.Count ? translations[i] : string.Empty;
-            list.Add(new TranslatedBubble(i + 1, bubbles[i], t));
+            list.Add(new TranslatedBubble(bubbles[i].Index, bubbles[i], t));
         }
         return list;
     }

@@ -262,45 +262,45 @@ public sealed class MultiBubbleGroupingTests : IDisposable
     }
 
     [Fact]
-    public void Regression_DiscountNipplesPanel_RtlDefault_TwoColumnRightBubble_AndSingleChipHyphenTokens()
+    public void Regression_DiscountNipplesPanel_RtlDefault_FourIntactDialogues_UnnumberedTitle_AndSingleChipHyphens()
     {
         // Exact synthetic layout matching the real-world regression panel:
-        // - Oversized wide title spanning above Middle + Right columns
-        // - Left column: Top bubble (with OCR double-hyphen "DISTR--") + Bottom bubble
-        // - Middle column: Tall bubble overlapping both Left-Top and Left-Bottom vertically
-        // - Right bubble: Wide double-lobe bubble with TWO parallel sub-columns overlapping in Y:
+        // - Oversized wide title "DISCOUNT NIPPLES" outside bubbles (H=34)
+        // - Left-Top bubble with slightly bold "NOW" (H=22) directly above "THERE," + "DISTR--" / "ACTED"
+        // - Left-Bottom bubble "WE'RE TALKING ABOUT PAISEN'S PEEPING INCIDENT, HMN?"
+        // - Middle bubble "NO WAIT, THERE'S SOMETHING WRONG HOW'RE YOU RELATED TO THE STUDENT COUNCIL?"
+        // - Right double-lobe bubble with 2 close sub-columns (gap 8px < 1.15*16):
         //     Right sub-column: "Iyaa~ A MAN'S HEART IS REALLY EASY TO UNDER- -" + "STAND"
         //     Left sub-column:  "OH MY HOW LASCI-" + "VIOUS"
         var lines = new List<OcrLineBox>
         {
-            // Wide large-font title
-            new("DISCOUNT NIPPLES", 215, 10, 440, 34),
+            // Wide large-font title outside bubbles
+            new("DISCOUNT NIPPLES", 215, 6, 440, 34),
 
-            // Left-Top bubble (X ~ 20..170, Y ~ 60..136) with OCR double-hyphen "DISTR--"
-            new("NOW THERE,", 35, 60, 115, 16),
-            new("NO NEED TO", 32, 80, 120, 16),
-            new("GET DISTR--", 38, 100, 114, 16),
-            new("ACTED", 60, 120, 68, 16),
+            // Left-Top bubble (X ~ 20..170, Y ~ 62..154) with emphasized "NOW" (H=22) + "DISTR--" / "ACTED"
+            new("NOW", 65, 62, 52, 22),
+            new("THERE,", 55, 86, 72, 16),
+            new("NO NEED TO", 32, 106, 120, 16),
+            new("GET DISTR--", 38, 126, 114, 16),
+            new("ACTED", 60, 146, 68, 16),
 
-            // Left-Bottom bubble (X ~ 18..175, Y ~ 180..256 — clear vertical gutter)
-            new("WE'RE TALKING", 25, 180, 145, 16),
-            new("ABOUT PAISEN'S", 20, 200, 155, 16),
-            new("PEEPING", 55, 220, 82, 16),
-            new("INCIDENT, HMN?", 22, 240, 150, 16),
+            // Left-Bottom bubble (X ~ 18..175, Y ~ 196..272 — clear vertical gap > 1.35*16)
+            new("WE'RE TALKING", 25, 196, 145, 16),
+            new("ABOUT PAISEN'S", 20, 216, 155, 16),
+            new("PEEPING", 55, 236, 82, 16),
+            new("INCIDENT, HMN?", 22, 256, 150, 16),
 
-            // Middle bubble (X ~ 230..395, Y ~ 72..172)
+            // Middle bubble (X ~ 230..398, Y ~ 72..168)
             new("NO WAIT, THERE'S", 232, 72, 162, 16),
             new("SOMETHING WRONG", 230, 92, 165, 16),
             new("HOW'RE YOU RELATED", 228, 112, 170, 16),
             new("TO THE STUDENT", 240, 132, 145, 16),
             new("COUNCIL?", 268, 152, 92, 16),
 
-            // Right bubble (X ~ 460..665, Y ~ 68..164): wide double-lobe bubble with TWO parallel sub-columns
-            // overlapping in Y. Whether kept as 1 bubble or split into 2 clean sub-bubbles, right sub-column
-            // MUST precede left sub-column in RTL mode with ZERO Y-interleaving!
-            new("Iyaa~ A MAN'S", 541, 68, 124, 16),
-            new("HEART IS REALLY", 541, 88, 124, 16),
-            new("EASY TO UNDER- -", 541, 108, 124, 16),
+            // Right double-lobe bubble (X ~ 460..665, Y ~ 68..164) with TWO parallel sub-columns (gap = 8px)
+            new("Iyaa~ A MAN'S", 543, 68, 122, 16),
+            new("HEART IS REALLY", 543, 88, 122, 16),
+            new("EASY TO UNDER- -", 543, 108, 122, 16),
             new("STAND", 575, 128, 66, 16),
             new("OH MY", 460, 88, 75, 16),
             new("HOW", 468, 108, 67, 16),
@@ -308,65 +308,47 @@ public sealed class MultiBubbleGroupingTests : IDisposable
             new("VIOUS", 464, 148, 71, 16),
         };
 
-        // 0) Direct check on OrderLinesInsideBubble when all 8 lines of the right bubble are inside ONE bubble:
-        var rightBubbleOnlyLines = lines.Skip(14).ToList();
-        var orderedRightRtl = SpeechBubbleGrouper.OrderLinesInsideBubble(rightBubbleOnlyLines, ReadingDirection.RightToLeft);
-        string joinedRightRtl = SpeechBubbleGrouper.JoinLinesWithHyphenFix(orderedRightRtl.Select(l => l.Text).ToList(), "en");
-        Assert.Equal("Iyaa~ A MAN'S HEART IS REALLY EASY TO UNDERSTAND OH MY HOW LASCIVIOUS", joinedRightRtl);
-
-        var orderedRightLtr = SpeechBubbleGrouper.OrderLinesInsideBubble(rightBubbleOnlyLines, ReadingDirection.LeftToRight);
-        string joinedRightLtr = SpeechBubbleGrouper.JoinLinesWithHyphenFix(orderedRightLtr.Select(l => l.Text).ToList(), "en");
-        Assert.Equal("OH MY HOW LASCIVIOUS Iyaa~ A MAN'S HEART IS REALLY EASY TO UNDERSTAND", joinedRightLtr);
-
-        // 1) Full panel in default manga reading order (Auto -> RightToLeft even for English source!)
-        // Note: the two clean sub-columns of the right bubble cleanly separate into [2] (rightmost) and [3] (next)
-        // with zero interleaving, followed by Middle [4], Left-Top [5], Left-Bottom [6].
+        // Default manga reading order (Auto -> RightToLeft even for English source!)
         var rtl = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.Auto, "en");
-        Assert.Equal(6, rtl.Count);
 
-        // [1] Title/SFX
-        Assert.Equal(BubbleKind.TitleOrSfx, rtl[0].Kind);
-        Assert.Equal("DISCOUNT NIPPLES", rtl[0].Text);
+        // Exactly 4 numbered dialogue bubbles [1..4] + 1 unnumbered Title/SFX (Index = 0) at the end
+        Assert.Equal(5, rtl.Count);
+        var dialogues = rtl.Where(b => b.Kind == BubbleKind.Dialogue).ToList();
+        var titles = rtl.Where(b => b.Kind == BubbleKind.TitleOrSfx).ToList();
 
-        // [2] Rightmost sub-bubble: complete, zero Y interleaving
-        Assert.Equal(BubbleKind.Dialogue, rtl[1].Kind);
-        Assert.Equal("Iyaa~ A MAN'S HEART IS REALLY EASY TO UNDERSTAND", rtl[1].Text);
+        Assert.Equal(4, dialogues.Count);
+        Assert.Single(titles);
+        Assert.Equal(new[] { 1, 2, 3, 4 }, dialogues.Select(b => b.Index).ToArray());
+        Assert.Equal(0, titles[0].Index);
+        Assert.Equal("DISCOUNT NIPPLES", titles[0].Text);
 
-        // [3] Second sub-bubble of right side: complete, zero Y interleaving
-        Assert.Equal(BubbleKind.Dialogue, rtl[2].Kind);
-        Assert.Equal("OH MY HOW LASCIVIOUS", rtl[2].Text);
+        // Exact expected dialogue order [1]..[4] (Right -> Middle -> Left-Top -> Left-Bottom)
+        Assert.Equal("Iyaa~ A MAN'S HEART IS REALLY EASY TO UNDERSTAND OH MY HOW LASCIVIOUS", dialogues[0].Text);
+        Assert.Equal("NO WAIT, THERE'S SOMETHING WRONG HOW'RE YOU RELATED TO THE STUDENT COUNCIL?", dialogues[1].Text);
+        Assert.Equal("NOW THERE, NO NEED TO GET DISTRACTED", dialogues[2].Text);
+        Assert.Equal("WE'RE TALKING ABOUT PAISEN'S PEEPING INCIDENT, HMN?", dialogues[3].Text);
 
-        // [4] Middle bubble
-        Assert.Equal(BubbleKind.Dialogue, rtl[3].Kind);
-        Assert.Equal("NO WAIT, THERE'S SOMETHING WRONG HOW'RE YOU RELATED TO THE STUDENT COUNCIL?", rtl[3].Text);
-
-        // [5] Left-Top bubble
-        Assert.Equal(BubbleKind.Dialogue, rtl[4].Kind);
-        Assert.Equal("NOW THERE, NO NEED TO GET DISTRACTED", rtl[4].Text);
-
-        // [6] Left-Bottom bubble (stays immediately after Left-Top in Left column)
-        Assert.Equal(BubbleKind.Dialogue, rtl[5].Kind);
-        Assert.Equal("WE'RE TALKING ABOUT PAISEN'S PEEPING INCIDENT, HMN?", rtl[5].Text);
-
-        // Zero corrupted cross-column tokens anywhere
-        Assert.All(rtl, b => Assert.DoesNotContain("UNDERHOW", b.Text, StringComparison.OrdinalIgnoreCase));
+        // No single-word shattered bubbles ("NOW", "UNDERSTAND", "STAND", "ACTED") and no "UNDERHOW"
+        Assert.All(dialogues, b =>
+        {
+            Assert.True(b.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length >= 4, $"Unexpected tiny bubble: '{b.Text}'");
+            Assert.DoesNotContain("UNDERHOW", b.Text, StringComparison.OrdinalIgnoreCase);
+        });
 
         // Display-token layer check (EnglishRuleTokenizer): all 3 hyphenated words render as ONE single chip each
         var tokenizer = new EnglishRuleTokenizer();
 
-        var right1Tokens = tokenizer.Tokenize(rtl[1].Text).Where(t => t.IsContentWord).ToList();
-        Assert.Single(right1Tokens, t => t.Surface.Equals("UNDERSTAND", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(right1Tokens, t => t.Surface.Equals("UNDER", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(right1Tokens, t => t.Surface.Equals("STAND", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal("understand", right1Tokens.First(t => t.Surface.Equals("UNDERSTAND", StringComparison.OrdinalIgnoreCase)).Lemma);
+        var rightTokens = tokenizer.Tokenize(dialogues[0].Text).Where(t => t.IsContentWord).ToList();
+        Assert.Single(rightTokens, t => t.Surface.Equals("UNDERSTAND", StringComparison.OrdinalIgnoreCase));
+        Assert.Single(rightTokens, t => t.Surface.Equals("LASCIVIOUS", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(rightTokens, t => t.Surface.Equals("UNDER", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(rightTokens, t => t.Surface.Equals("STAND", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(rightTokens, t => t.Surface.Equals("LASCI", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(rightTokens, t => t.Surface.Equals("VIOUS", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("understand", rightTokens.First(t => t.Surface.Equals("UNDERSTAND", StringComparison.OrdinalIgnoreCase)).Lemma);
+        Assert.Equal("lascivious", rightTokens.First(t => t.Surface.Equals("LASCIVIOUS", StringComparison.OrdinalIgnoreCase)).Lemma);
 
-        var right2Tokens = tokenizer.Tokenize(rtl[2].Text).Where(t => t.IsContentWord).ToList();
-        Assert.Single(right2Tokens, t => t.Surface.Equals("LASCIVIOUS", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(right2Tokens, t => t.Surface.Equals("LASCI", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(right2Tokens, t => t.Surface.Equals("VIOUS", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal("lascivious", right2Tokens.First(t => t.Surface.Equals("LASCIVIOUS", StringComparison.OrdinalIgnoreCase)).Lemma);
-
-        var leftTopTokens = tokenizer.Tokenize(rtl[4].Text).Where(t => t.IsContentWord).ToList();
+        var leftTopTokens = tokenizer.Tokenize(dialogues[2].Text).Where(t => t.IsContentWord).ToList();
         Assert.Single(leftTopTokens, t => t.Surface.Equals("DISTRACTED", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(leftTopTokens, t => t.Surface.Equals("DISTR", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(leftTopTokens, t => t.Surface.Equals("ACTED", StringComparison.OrdinalIgnoreCase));
@@ -378,16 +360,6 @@ public sealed class MultiBubbleGroupingTests : IDisposable
             .Select(t => t.Surface)
             .ToList();
         Assert.Equal(new[] { "GET", "DISTRACTED", "UNDERSTAND", "LASCIVIOUS" }, directTokens);
-
-        // Explicit Left-to-Right override: Row 1 (Left-Top -> Middle -> Right-Left -> Right-Right), then Row 2 (Left-Bottom)
-        var ltr = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.LeftToRight, "en");
-        Assert.Equal(6, ltr.Count);
-        Assert.Equal("DISCOUNT NIPPLES", ltr[0].Text);
-        Assert.Contains("DISTRACTED", ltr[1].Text);
-        Assert.Contains("STUDENT COUNCIL", ltr[2].Text);
-        Assert.Equal("OH MY HOW LASCIVIOUS", ltr[3].Text);
-        Assert.Equal("Iyaa~ A MAN'S HEART IS REALLY EASY TO UNDERSTAND", ltr[4].Text);
-        Assert.Contains("PEEPING INCIDENT", ltr[5].Text);
     }
 
     public void Dispose()

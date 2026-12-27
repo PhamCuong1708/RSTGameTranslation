@@ -129,7 +129,8 @@ public partial class RegionTranslationPopupWindow : Window
     {
         string cacheTag = _result.FromCache ? " [Cache - 0 API]" : string.Empty;
         string modelTag = string.IsNullOrWhiteSpace(_result.EffectiveModel) ? string.Empty : $" ({_result.EffectiveModel})";
-        string countTag = _bubbles.Count > 1 ? $" • {_bubbles.Count} bong bóng" : string.Empty;
+        int dialogueCount = _bubbles.Count(b => b.Bubble.Kind != BubbleKind.TitleOrSfx);
+        string countTag = dialogueCount > 1 ? $" • {dialogueCount} bong bóng" : string.Empty;
         EngineHeaderText.Text = $"OCR: {_ocrEngine} | Dịch: {_result.EffectiveProvider}{modelTag}{cacheTag}{countTag}";
 
         if (!string.IsNullOrWhiteSpace(_result.WarningMessage))
@@ -269,9 +270,10 @@ public partial class RegionTranslationPopupWindow : Window
 
                 if (_bubbles.Count > 1 || isTitleOrSfx)
                 {
+                    int displayNum = item.Bubble.Index > 0 ? item.Bubble.Index : (bubbleIdx + 1);
                     string badgeText = isTitleOrSfx
-                        ? (_bubbles.Count > 1 ? $"[{bubbleIdx + 1}] Tiêu đề / SFX" : "Tiêu đề / SFX")
-                        : $"[{bubbleIdx + 1}]";
+                        ? "Tiêu đề / SFX"
+                        : $"[{displayNum}]";
 
                     var badge = new Border
                     {
