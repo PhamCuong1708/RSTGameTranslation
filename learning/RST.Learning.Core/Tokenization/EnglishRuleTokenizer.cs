@@ -17,6 +17,12 @@ public sealed class EnglishRuleTokenizer : ITokenizer
         @"[A-Za-z]+(?:['’][A-Za-z]+)*|\d+(?:[.,]\d+)*|[^\sA-Za-z0-9]",
         RegexOptions.Compiled);
 
+    // Rejoins OCR line-break hyphen splits if any slip directly into the tokenizer:
+    // e.g. "DISTR- ACTED", "DISTR-- ACTED", "DISTR- - ACTED", "DISTR--ACTED", "DISTR-\nACTED"
+    private static readonly Regex BrokenHyphenWordRegex = new(
+        @"([A-Za-z]{2,})(?:\s*(?:[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s*){2,}|[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s+|\s+[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s*)([A-Za-z]{2,})",
+        RegexOptions.Compiled);
+
     private static readonly Dictionary<string, string> IrregularLemmas = new(StringComparer.OrdinalIgnoreCase)
     {
         // Common irregular verbs
@@ -77,7 +83,9 @@ public sealed class EnglishRuleTokenizer : ITokenizer
         if (string.IsNullOrEmpty(text))
             return result;
 
-        foreach (Match match in TokenRegex.Matches(text))
+        string normalized = NormalizeBrokenHyphens(text);
+
+        foreach (Match match in TokenRegex.Matches(normalized))
         {
             string surface = match.Value;
             bool isWord = char.IsLetter(surface[0]);
@@ -95,6 +103,19 @@ public sealed class EnglishRuleTokenizer : ITokenizer
         }
 
         return result;
+    }
+
+    private static string NormalizeBrokenHyphens(string text)
+    {
+        string prev;
+        string curr = text;
+        do
+        {
+            prev = curr;
+            curr = BrokenHyphenWordRegex.Replace(prev, "$1$2");
+        }
+        while (!string.Equals(curr, prev, StringComparison.Ordinal));
+        return curr;
     }
 
     public static string Lemmatize(string word)

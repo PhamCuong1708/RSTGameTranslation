@@ -52,22 +52,29 @@ public sealed class MultiBubbleGroupingTests : IDisposable
     {
         var lines = BuildThreeSideBySideBubbles();
 
-        // English (Auto -> LeftToRight)
-        var enBubbles = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.Auto, "en");
+        // Explicit LeftToRight (Western comic / webtoon)
+        var enBubbles = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.LeftToRight, "en");
         Assert.Equal(3, enBubbles.Count);
         Assert.Equal("I WAS DISTRACTED BY HER.", enBubbles[0].Text);
         Assert.Equal("DON'T MAKE SUCH LASCIVIOUS JOKES!", enBubbles[1].Text);
         Assert.Equal("IS THIS THE STUDENT COUNCIL ROOM?", enBubbles[2].Text);
         Assert.Equal(new[] { 1, 2, 3 }, enBubbles.Select(b => b.Index).ToArray());
 
-        // Verify tokenizer sees rejoined words ("DISTRACTED", "LASCIVIOUS") rather than broken fragments
+        // Verify tokenizer sees rejoined words ("DISTRACTED", "LASCIVIOUS") as single chips
         var tokenizer = new EnglishRuleTokenizer();
         var tokens1 = tokenizer.Tokenize(enBubbles[0].Text);
         var tokens2 = tokenizer.Tokenize(enBubbles[1].Text);
-        Assert.Contains(tokens1, t => t.Surface.Equals("DISTRACTED", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(tokens2, t => t.Surface.Equals("LASCIVIOUS", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(tokens1, t => t.IsContentWord && t.Surface.Equals("DISTRACTED", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(tokens2, t => t.IsContentWord && t.Surface.Equals("LASCIVIOUS", StringComparison.OrdinalIgnoreCase));
 
-        // Japanese manga (Auto -> RightToLeft) reverses horizontal order within the same row
+        // Default comic mode (Auto -> RightToLeft even for English-translated manga)
+        var defaultRtlEn = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.Auto, "en");
+        Assert.Equal(3, defaultRtlEn.Count);
+        Assert.Equal("IS THIS THE STUDENT COUNCIL ROOM?", defaultRtlEn[0].Text);
+        Assert.Equal("DON'T MAKE SUCH LASCIVIOUS JOKES!", defaultRtlEn[1].Text);
+        Assert.Equal("I WAS DISTRACTED BY HER.", defaultRtlEn[2].Text);
+
+        // Japanese manga (Auto -> RightToLeft)
         var jaBubbles = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.Auto, "ja");
         Assert.Equal(3, jaBubbles.Count);
         Assert.Equal("IS THIS THE STUDENT COUNCIL ROOM?", jaBubbles[0].Text);
@@ -255,22 +262,24 @@ public sealed class MultiBubbleGroupingTests : IDisposable
     }
 
     [Fact]
-    public void Regression_DiscountNipplesPanel_SeparatesTitleAndFourBubbles_RejoinsHyphens_AndKeepsColumnOrder()
+    public void Regression_DiscountNipplesPanel_RtlDefault_TwoColumnRightBubble_AndSingleChipHyphenTokens()
     {
         // Exact synthetic layout matching the real-world regression panel:
         // - Oversized wide title spanning above Middle + Right columns
-        // - Left column: Top bubble + Bottom bubble stacked vertically
+        // - Left column: Top bubble (with OCR double-hyphen "DISTR--") + Bottom bubble
         // - Middle column: Tall bubble overlapping both Left-Top and Left-Bottom vertically
-        // - Right column: Tall bubble with UNDER- + STAND and LASCI- + VIOUS
+        // - Right bubble: Wide double-lobe bubble with TWO parallel sub-columns overlapping in Y:
+        //     Right sub-column: "Iyaa~ A MAN'S HEART IS REALLY EASY TO UNDER- -" + "STAND"
+        //     Left sub-column:  "OH MY HOW LASCI-" + "VIOUS"
         var lines = new List<OcrLineBox>
         {
             // Wide large-font title
-            new("DISCOUNT NIPPLES", 215, 10, 400, 34),
+            new("DISCOUNT NIPPLES", 215, 10, 440, 34),
 
-            // Left-Top bubble (X ~ 20..170, Y ~ 60..136)
+            // Left-Top bubble (X ~ 20..170, Y ~ 60..136) with OCR double-hyphen "DISTR--"
             new("NOW THERE,", 35, 60, 115, 16),
             new("NO NEED TO", 32, 80, 120, 16),
-            new("GET DISTR-", 38, 100, 110, 16),
+            new("GET DISTR--", 38, 100, 114, 16),
             new("ACTED", 60, 120, 68, 16),
 
             // Left-Bottom bubble (X ~ 18..175, Y ~ 180..256 — clear vertical gutter)
@@ -286,58 +295,99 @@ public sealed class MultiBubbleGroupingTests : IDisposable
             new("TO THE STUDENT", 240, 132, 145, 16),
             new("COUNCIL?", 268, 152, 92, 16),
 
-            // Right bubble (X ~ 455..620, Y ~ 68..208)
-            new("Iyaa~ A MAN'S", 465, 68, 140, 16),
-            new("HEART IS REALLY", 458, 88, 155, 16),
-            new("EASY TO UNDER-", 460, 108, 150, 16),
-            new("STAND", 502, 128, 66, 16),
-            new("OH MY HOW", 480, 148, 110, 16),
-            new("LASCI-", 505, 168, 64, 16),
-            new("VIOUS", 506, 188, 60, 16),
+            // Right bubble (X ~ 460..665, Y ~ 68..164): wide double-lobe bubble with TWO parallel sub-columns
+            // overlapping in Y. Whether kept as 1 bubble or split into 2 clean sub-bubbles, right sub-column
+            // MUST precede left sub-column in RTL mode with ZERO Y-interleaving!
+            new("Iyaa~ A MAN'S", 541, 68, 124, 16),
+            new("HEART IS REALLY", 541, 88, 124, 16),
+            new("EASY TO UNDER- -", 541, 108, 124, 16),
+            new("STAND", 575, 128, 66, 16),
+            new("OH MY", 460, 88, 75, 16),
+            new("HOW", 468, 108, 67, 16),
+            new("LASCI-", 462, 128, 73, 16),
+            new("VIOUS", 464, 148, 71, 16),
         };
 
-        // 1) English reading order (Left-to-Right): Title -> Left-Top -> Left-Bottom -> Middle -> Right
-        var ltr = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.LeftToRight, "en");
-        Assert.Equal(5, ltr.Count);
+        // 0) Direct check on OrderLinesInsideBubble when all 8 lines of the right bubble are inside ONE bubble:
+        var rightBubbleOnlyLines = lines.Skip(14).ToList();
+        var orderedRightRtl = SpeechBubbleGrouper.OrderLinesInsideBubble(rightBubbleOnlyLines, ReadingDirection.RightToLeft);
+        string joinedRightRtl = SpeechBubbleGrouper.JoinLinesWithHyphenFix(orderedRightRtl.Select(l => l.Text).ToList(), "en");
+        Assert.Equal("Iyaa~ A MAN'S HEART IS REALLY EASY TO UNDERSTAND OH MY HOW LASCIVIOUS", joinedRightRtl);
 
-        Assert.Equal(BubbleKind.TitleOrSfx, ltr[0].Kind);
-        Assert.Equal("DISCOUNT NIPPLES", ltr[0].Text);
+        var orderedRightLtr = SpeechBubbleGrouper.OrderLinesInsideBubble(rightBubbleOnlyLines, ReadingDirection.LeftToRight);
+        string joinedRightLtr = SpeechBubbleGrouper.JoinLinesWithHyphenFix(orderedRightLtr.Select(l => l.Text).ToList(), "en");
+        Assert.Equal("OH MY HOW LASCIVIOUS Iyaa~ A MAN'S HEART IS REALLY EASY TO UNDERSTAND", joinedRightLtr);
 
-        Assert.Equal(BubbleKind.Dialogue, ltr[1].Kind);
-        Assert.Equal("NOW THERE, NO NEED TO GET DISTRACTED", ltr[1].Text);
+        // 1) Full panel in default manga reading order (Auto -> RightToLeft even for English source!)
+        // Note: the two clean sub-columns of the right bubble cleanly separate into [2] (rightmost) and [3] (next)
+        // with zero interleaving, followed by Middle [4], Left-Top [5], Left-Bottom [6].
+        var rtl = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.Auto, "en");
+        Assert.Equal(6, rtl.Count);
 
-        Assert.Equal(BubbleKind.Dialogue, ltr[2].Kind);
-        Assert.Equal("WE'RE TALKING ABOUT PAISEN'S PEEPING INCIDENT, HMN?", ltr[2].Text);
+        // [1] Title/SFX
+        Assert.Equal(BubbleKind.TitleOrSfx, rtl[0].Kind);
+        Assert.Equal("DISCOUNT NIPPLES", rtl[0].Text);
 
-        Assert.Equal(BubbleKind.Dialogue, ltr[3].Kind);
-        Assert.Equal("NO WAIT, THERE'S SOMETHING WRONG HOW'RE YOU RELATED TO THE STUDENT COUNCIL?", ltr[3].Text);
+        // [2] Rightmost sub-bubble: complete, zero Y interleaving
+        Assert.Equal(BubbleKind.Dialogue, rtl[1].Kind);
+        Assert.Equal("Iyaa~ A MAN'S HEART IS REALLY EASY TO UNDERSTAND", rtl[1].Text);
 
-        Assert.Equal(BubbleKind.Dialogue, ltr[4].Kind);
-        Assert.Equal("Iyaa~ A MAN'S HEART IS REALLY EASY TO UNDERSTAND OH MY HOW LASCIVIOUS", ltr[4].Text);
+        // [3] Second sub-bubble of right side: complete, zero Y interleaving
+        Assert.Equal(BubbleKind.Dialogue, rtl[2].Kind);
+        Assert.Equal("OH MY HOW LASCIVIOUS", rtl[2].Text);
 
-        // No bubble contains corrupted cross-column token "UNDERHOW"
-        Assert.All(ltr, b => Assert.DoesNotContain("UNDERHOW", b.Text, StringComparison.OrdinalIgnoreCase));
+        // [4] Middle bubble
+        Assert.Equal(BubbleKind.Dialogue, rtl[3].Kind);
+        Assert.Equal("NO WAIT, THERE'S SOMETHING WRONG HOW'RE YOU RELATED TO THE STUDENT COUNCIL?", rtl[3].Text);
 
-        // Token-level check: all 3 hyphenated words become single tokens
+        // [5] Left-Top bubble
+        Assert.Equal(BubbleKind.Dialogue, rtl[4].Kind);
+        Assert.Equal("NOW THERE, NO NEED TO GET DISTRACTED", rtl[4].Text);
+
+        // [6] Left-Bottom bubble (stays immediately after Left-Top in Left column)
+        Assert.Equal(BubbleKind.Dialogue, rtl[5].Kind);
+        Assert.Equal("WE'RE TALKING ABOUT PAISEN'S PEEPING INCIDENT, HMN?", rtl[5].Text);
+
+        // Zero corrupted cross-column tokens anywhere
+        Assert.All(rtl, b => Assert.DoesNotContain("UNDERHOW", b.Text, StringComparison.OrdinalIgnoreCase));
+
+        // Display-token layer check (EnglishRuleTokenizer): all 3 hyphenated words render as ONE single chip each
         var tokenizer = new EnglishRuleTokenizer();
-        var leftTopTokens = tokenizer.Tokenize(ltr[1].Text);
-        Assert.Contains(leftTopTokens, t => t.Surface.Equals("DISTRACTED", StringComparison.OrdinalIgnoreCase));
+
+        var right1Tokens = tokenizer.Tokenize(rtl[1].Text).Where(t => t.IsContentWord).ToList();
+        Assert.Single(right1Tokens, t => t.Surface.Equals("UNDERSTAND", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(right1Tokens, t => t.Surface.Equals("UNDER", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(right1Tokens, t => t.Surface.Equals("STAND", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("understand", right1Tokens.First(t => t.Surface.Equals("UNDERSTAND", StringComparison.OrdinalIgnoreCase)).Lemma);
+
+        var right2Tokens = tokenizer.Tokenize(rtl[2].Text).Where(t => t.IsContentWord).ToList();
+        Assert.Single(right2Tokens, t => t.Surface.Equals("LASCIVIOUS", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(right2Tokens, t => t.Surface.Equals("LASCI", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(right2Tokens, t => t.Surface.Equals("VIOUS", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("lascivious", right2Tokens.First(t => t.Surface.Equals("LASCIVIOUS", StringComparison.OrdinalIgnoreCase)).Lemma);
+
+        var leftTopTokens = tokenizer.Tokenize(rtl[4].Text).Where(t => t.IsContentWord).ToList();
+        Assert.Single(leftTopTokens, t => t.Surface.Equals("DISTRACTED", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(leftTopTokens, t => t.Surface.Equals("DISTR", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(leftTopTokens, t => t.Surface.Equals("ACTED", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("distract", leftTopTokens.First(t => t.Surface.Equals("DISTRACTED", StringComparison.OrdinalIgnoreCase)).Lemma);
 
-        var rightTokens = tokenizer.Tokenize(ltr[4].Text);
-        Assert.Contains(rightTokens, t => t.Surface.Equals("UNDERSTAND", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(rightTokens, t => t.Surface.Equals("LASCIVIOUS", StringComparison.OrdinalIgnoreCase));
-        Assert.DoesNotContain(rightTokens, t => t.Surface.Equals("UNDERHOW", StringComparison.OrdinalIgnoreCase));
+        // Direct tokenizer guard: even if raw OCR text with "--" or "- -" reaches EnglishRuleTokenizer, it emits 1 chip
+        var directTokens = tokenizer.Tokenize("GET DISTR-- ACTED, UNDER- - STAND, LASCI- VIOUS")
+            .Where(t => t.IsContentWord)
+            .Select(t => t.Surface)
+            .ToList();
+        Assert.Equal(new[] { "GET", "DISTRACTED", "UNDERSTAND", "LASCIVIOUS" }, directTokens);
 
-        // 2) Japanese manga reading order (Right-to-Left): Title -> Right -> Middle -> Left-Top -> Left-Bottom
-        var rtl = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.RightToLeft, "ja");
-        Assert.Equal(5, rtl.Count);
-        Assert.Equal("DISCOUNT NIPPLES", rtl[0].Text);
-        Assert.Contains("LASCIVIOUS", rtl[1].Text);
-        Assert.Contains("STUDENT COUNCIL", rtl[2].Text);
-        Assert.Contains("DISTRACTED", rtl[3].Text);
-        Assert.Contains("PEEPING INCIDENT", rtl[4].Text);
+        // Explicit Left-to-Right override: Row 1 (Left-Top -> Middle -> Right-Left -> Right-Right), then Row 2 (Left-Bottom)
+        var ltr = SpeechBubbleGrouper.GroupAndSort(lines, ReadingDirection.LeftToRight, "en");
+        Assert.Equal(6, ltr.Count);
+        Assert.Equal("DISCOUNT NIPPLES", ltr[0].Text);
+        Assert.Contains("DISTRACTED", ltr[1].Text);
+        Assert.Contains("STUDENT COUNCIL", ltr[2].Text);
+        Assert.Equal("OH MY HOW LASCIVIOUS", ltr[3].Text);
+        Assert.Equal("Iyaa~ A MAN'S HEART IS REALLY EASY TO UNDERSTAND", ltr[4].Text);
+        Assert.Contains("PEEPING INCIDENT", ltr[5].Text);
     }
 
     public void Dispose()

@@ -2465,7 +2465,7 @@ namespace RSTGameTranslation
 
         public string GetComicReadingDirection()
         {
-            return GetValue(COMIC_READING_DIRECTION, "Auto");
+            return GetValue(COMIC_READING_DIRECTION, "RightToLeft");
         }
 
         public void SetComicReadingDirection(string direction)

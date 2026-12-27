@@ -65,20 +65,22 @@ public sealed record SpeechBubble(
 /// </summary>
 public static class SpeechBubbleGrouper
 {
-    private static readonly Regex TrailingHyphenRegex = new(@"[\p{L}][-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s*$", RegexOptions.Compiled);
+    private static readonly Regex TrailingHyphenRegex = new(@"[\p{L}]\s*(?:[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s*)+$", RegexOptions.Compiled);
     private static readonly Regex LeadingLetterRegex = new(@"^[\p{L}]", RegexOptions.Compiled);
-    private static readonly Regex IntraLineSplitHyphenRegex = new(@"([\p{L}]{2,})[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s+([\p{L}]{2,})", RegexOptions.Compiled);
+    // Rejoins OCR line-wrap hyphen artifacts on a single line:
+    // "DISTR- ACTED", "DISTR-- ACTED", "DISTR- - ACTED", "DISTR--ACTED", "DISTR - ACTED"
+    private static readonly Regex IntraLineSpacedHyphenRegex = new(
+        @"([\p{L}]{2,})(?:\s*(?:[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]\s*){2,}|[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s+|\s+[-\u00AD\u2010\u2011\u2012\u2013\u2014\u2212]+\s*)([\p{L}]{2,})",
+        RegexOptions.Compiled);
 
     public static ReadingDirection ResolveDirection(ReadingDirection configured, string? sourceLanguage)
     {
         if (configured != ReadingDirection.Auto)
             return configured;
 
-        string lang = (sourceLanguage ?? string.Empty).Trim().ToLowerInvariant();
-        if (lang == "ja" || lang == "jp" || lang == "jpn" || lang.StartsWith("ja-", StringComparison.Ordinal) || lang.Contains("japanese", StringComparison.Ordinal))
-            return ReadingDirection.RightToLeft;
-
-        return ReadingDirection.LeftToRight;
+        // Manga reading order (Right-to-Left) is the default for comic mode even when translated into English.
+        // Users reading Western comics / webtoons can explicitly select LeftToRight in Settings.
+        return ReadingDirection.RightToLeft;
     }
 
     public static ReadingDirection ParseDirection(string? raw)
@@ -142,6 +144,7 @@ public static class SpeechBubbleGrouper
             dialogueLines.AddRange(validLines);
         }
 
+        ReadingDirection effectiveDirection = ResolveDirection(configuredDirection, sourceLanguage);
         var unsortedBubbles = new List<SpeechBubble>();
 
         // Group title/SFX lines separately using their own baseline height
@@ -151,7 +154,7 @@ public static class SpeechBubbleGrouper
             var titleGroups = PartitionByProjectionAndCluster(titleLines, titleH);
             foreach (var grp in titleGroups)
             {
-                unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, preserveLineOrder: false, BubbleKind.TitleOrSfx));
+                unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.TitleOrSfx));
             }
         }
 
@@ -162,11 +165,10 @@ public static class SpeechBubbleGrouper
             var dialogueGroups = PartitionByProjectionAndCluster(dialogueLines, refinedDialogueH);
             foreach (var grp in dialogueGroups)
             {
-                unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, preserveLineOrder: false, BubbleKind.Dialogue));
+                unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.Dialogue));
             }
         }
 
-        ReadingDirection effectiveDirection = ResolveDirection(configuredDirection, sourceLanguage);
         return SortBubblesInReadingOrder(unsortedBubbles, effectiveDirection);
     }
 
@@ -193,7 +195,7 @@ public static class SpeechBubbleGrouper
                 BubbleKind mergedKind = (bubbles[i].Kind == BubbleKind.TitleOrSfx && bubbles[i + 1].Kind == BubbleKind.TitleOrSfx)
                     ? BubbleKind.TitleOrSfx
                     : BubbleKind.Dialogue;
-                result.Add(BuildBubble(result.Count + 1, combinedLines, sourceLanguage, preserveLineOrder: true, mergedKind));
+                result.Add(BuildBubble(result.Count + 1, combinedLines, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, mergedKind));
                 i++;
             }
             else
@@ -230,8 +232,8 @@ public static class SpeechBubbleGrouper
         {
             if (i == bubbleIndexZeroBased)
             {
-                result.Add(BuildBubble(result.Count + 1, firstPart, sourceLanguage, preserveLineOrder: true, target.Kind));
-                result.Add(BuildBubble(result.Count + 1, secondPart, sourceLanguage, preserveLineOrder: true, target.Kind));
+                result.Add(BuildBubble(result.Count + 1, firstPart, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, target.Kind));
+                result.Add(BuildBubble(result.Count + 1, secondPart, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, target.Kind));
             }
             else
             {
@@ -270,10 +272,11 @@ public static class SpeechBubbleGrouper
             string current = sb.ToString();
             if (TrailingHyphenRegex.IsMatch(current) && LeadingLetterRegex.IsMatch(line))
             {
-                int end = current.Length - 1;
-                while (end >= 0 && char.IsWhiteSpace(current[end]))
+                // Strip any trailing whitespace and 1+ hyphen characters (handles "-", "--", "- -", " -")
+                int end = current.Length;
+                while (end > 0 && (char.IsWhiteSpace(current[end - 1]) || IsHyphenChar(current[end - 1])))
                     end--;
-                if (end >= 0 && IsHyphenChar(current[end]))
+                if (end > 0 && end < current.Length)
                 {
                     sb.Length = end;
                     sb.Append(line);
@@ -300,8 +303,16 @@ public static class SpeechBubbleGrouper
     {
         if (string.IsNullOrEmpty(text))
             return string.Empty;
-        // Rejoin OCR artifacts like "DISTR- ACTED" or "LASCI- VIOUS" on a single line
-        return IntraLineSplitHyphenRegex.Replace(text, "$1$2");
+        // Rejoin OCR artifacts like "DISTR- ACTED", "DISTR-- ACTED", "DISTR- - ACTED", "DISTR--ACTED"
+        string prev;
+        string curr = text;
+        do
+        {
+            prev = curr;
+            curr = IntraLineSpacedHyphenRegex.Replace(prev, "$1$2");
+        }
+        while (!string.Equals(curr, prev, StringComparison.Ordinal));
+        return curr;
     }
 
     /// <summary>
@@ -477,10 +488,11 @@ public static class SpeechBubbleGrouper
 
         if (sameRowAsLast)
         {
-            // Side-by-side on the same row: only merge if practically touching (same line split by OCR)
+            // Side-by-side on the same row: only merge if practically touching (same line split by OCR),
+            // and penalize score vs directly vertically-stacked column lines so stacked columns never break apart.
             if (hGap <= refH * 0.45)
             {
-                score = hGap + vGap;
+                score = hGap * 3.0 + vGap * 2.0 + refH;
                 return true;
             }
             return false;
@@ -519,12 +531,13 @@ public static class SpeechBubbleGrouper
         int index,
         IReadOnlyList<OcrLineBox> lines,
         string? sourceLanguage,
+        ReadingDirection direction,
         bool preserveLineOrder = false,
         BubbleKind kind = BubbleKind.Dialogue)
     {
         var orderedLines = preserveLineOrder
             ? lines.ToList()
-            : lines.OrderBy(l => l.Top).ThenBy(l => l.Left).ToList();
+            : OrderLinesInsideBubble(lines, direction);
 
         double minX = orderedLines.Min(l => l.Left);
         double minY = orderedLines.Min(l => l.Top);
@@ -533,6 +546,108 @@ public static class SpeechBubbleGrouper
 
         string joined = JoinLinesWithHyphenFix(orderedLines.Select(l => l.Text).ToList(), sourceLanguage);
         return new SpeechBubble(index, orderedLines, joined, new RectD(minX, minY, maxX - minX, maxY - minY), kind);
+    }
+
+    /// <summary>
+    /// Orders OCR lines within a single bubble. If the bubble contains two or more side-by-side
+    /// sub-columns (e.g. a double-lobe manga bubble with two parallel text columns), reads each
+    /// sub-column completely top-to-bottom in the configured reading direction (right sub-column
+    /// first for RightToLeft, left sub-column first for LeftToRight) instead of interleaving by Y.
+    /// </summary>
+    public static List<OcrLineBox> OrderLinesInsideBubble(IReadOnlyList<OcrLineBox> lines, ReadingDirection direction)
+    {
+        if (lines.Count <= 1)
+            return lines.ToList();
+
+        double refH = ComputeDialogueBaselineHeight(lines.ToList());
+
+        // Group lines into vertical sub-columns: two lines share a sub-column if they are vertically
+        // stacked (not overlapping on the same row) and horizontally aligned.
+        var sortedByY = lines.OrderBy(l => l.Top).ThenBy(l => l.Left).ToList();
+        var subColumns = new List<List<OcrLineBox>>();
+
+        foreach (var line in sortedByY)
+        {
+            List<OcrLineBox>? bestCol = null;
+            double bestScore = double.MaxValue;
+
+            foreach (var col in subColumns)
+            {
+                // Cannot join a sub-column if this line sits side-by-side on the same row as a line already in col
+                bool conflictsOnSameRow = col.Any(existing =>
+                {
+                    double vOv = Math.Min(line.Bottom, existing.Bottom) - Math.Max(line.Top, existing.Top);
+                    return vOv >= Math.Min(line.Height, existing.Height) * 0.45;
+                });
+                if (conflictsOnSameRow)
+                    continue;
+
+                double colLeft = col.Min(x => x.Left);
+                double colRight = col.Max(x => x.Right);
+                double colWidth = Math.Max(1, colRight - colLeft);
+                double colCenterX = (colLeft + colRight) * 0.5;
+
+                double hOverlap = Math.Min(line.Right, colRight) - Math.Max(line.Left, colLeft);
+                double minW = Math.Min(line.Width, colWidth);
+                double maxW = Math.Max(line.Width, colWidth);
+                double centerDx = Math.Abs(line.CenterX - colCenterX);
+
+                if (hOverlap >= minW * 0.25 && centerDx <= maxW * 0.65 + refH * 0.35)
+                {
+                    double score = centerDx;
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestCol = col;
+                    }
+                }
+            }
+
+            if (bestCol != null)
+                bestCol.Add(line);
+            else
+                subColumns.Add(new List<OcrLineBox> { line });
+        }
+
+        // Only treat as a multi-column bubble if >= 2 sub-columns exist AND at least one sub-column
+        // has multi-line vertical depth (so a single horizontal line split into 2 word fragments stays LTR).
+        bool isMultiColumnBubble = subColumns.Count >= 2 && subColumns.Any(c => c.Count >= 2);
+        if (!isMultiColumnBubble)
+        {
+            return sortedByY;
+        }
+
+        if (direction == ReadingDirection.RightToLeft)
+        {
+            subColumns.Sort((a, b) =>
+            {
+                double rightA = a.Max(x => x.Right);
+                double rightB = b.Max(x => x.Right);
+                return rightB.CompareTo(rightA);
+            });
+        }
+        else
+        {
+            subColumns.Sort((a, b) =>
+            {
+                double leftA = a.Min(x => x.Left);
+                double leftB = b.Min(x => x.Left);
+                return leftA.CompareTo(leftB);
+            });
+        }
+
+        var ordered = new List<OcrLineBox>(lines.Count);
+        foreach (var col in subColumns)
+        {
+            col.Sort((a, b) =>
+            {
+                int cmpY = a.Top.CompareTo(b.Top);
+                return cmpY != 0 ? cmpY : a.Left.CompareTo(b.Left);
+            });
+            ordered.AddRange(col);
+        }
+
+        return ordered;
     }
 
     /// <summary>

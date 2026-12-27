@@ -965,9 +965,9 @@
                                 <ComboBox x:Name="comicReadingDirectionComboBox" Grid.Row="3" Grid.Column="1"
                                           Margin="0,8,0,0"
                                           SelectionChanged="ComicReadingDirectionComboBox_SelectionChanged">
-                                    <ComboBoxItem Content="Tự động theo ngôn ngữ (Nhật: Phải → Trái, Anh: Trái → Phải)" Tag="Auto"/>
-                                    <ComboBoxItem Content="Trái → Phải (Truyện Anh / Webtoon)" Tag="LeftToRight"/>
-                                    <ComboBoxItem Content="Phải → Trái (Manga Nhật)" Tag="RightToLeft"/>
+                                    <ComboBoxItem Content="Phải → Trái (Manga — mặc định)" Tag="RightToLeft"/>
+                                    <ComboBoxItem Content="Trái → Phải (Webtoon / Truyện phương Tây)" Tag="LeftToRight"/>
+                                    <ComboBoxItem Content="Tự động theo ngôn ngữ" Tag="Auto"/>
                                 </ComboBox>
                             </Grid>
                         </GroupBox>
