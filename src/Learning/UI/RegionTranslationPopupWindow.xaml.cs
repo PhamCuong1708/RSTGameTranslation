@@ -266,6 +266,15 @@ public partial class RegionTranslationPopupWindow : Window
         var borderBrush = (System.Windows.Media.Brush)FindResource("BorderBrush");
         var mutedBrush = (System.Windows.Media.Brush)FindResource("MutedBrush");
 
+        // Show subtle "Khung 1", "Khung 2" dividers ONLY when >= 2 distinct panels are detected
+        int distinctPanelCount = _bubbles
+            .Where(b => b.Bubble.PanelIndex > 0)
+            .Select(b => b.Bubble.PanelIndex)
+            .Distinct()
+            .Count();
+        bool showPanelDividers = distinctPanelCount >= 2;
+        int lastPanelShown = 0;
+
         for (int i = 0; i < _bubbles.Count; i++)
         {
             int bubbleIdx = i;
@@ -274,6 +283,35 @@ public partial class RegionTranslationPopupWindow : Window
             bool isTitle = item.Bubble.Kind == BubbleKind.TitleOrSfx;
             bool isSfx = item.Bubble.Kind == BubbleKind.Sfx;
             bool isSelectedForMerge = _isEditMode && _mergeFirstSelectedIndex == bubbleIdx;
+
+            if (showPanelDividers && item.Bubble.PanelIndex > 0 && item.Bubble.PanelIndex != lastPanelShown)
+            {
+                lastPanelShown = item.Bubble.PanelIndex;
+                var dividerGrid = new Grid { Margin = new Thickness(0, lastPanelShown == 1 ? 0 : 4, 0, 5) };
+                dividerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                dividerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var panelLabel = new TextBlock
+                {
+                    Text = $"Khung {lastPanelShown}",
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = mutedBrush,
+                    Margin = new Thickness(2, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var line = new Border
+                {
+                    Height = 1,
+                    Background = borderBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(panelLabel, 0);
+                Grid.SetColumn(line, 1);
+                dividerGrid.Children.Add(panelLabel);
+                dividerGrid.Children.Add(line);
+                BubblesStackPanel.Children.Add(dividerGrid);
+            }
 
             var card = new Border
             {
@@ -809,7 +847,7 @@ public partial class RegionTranslationPopupWindow : Window
                 double minY = combinedLines.Min(l => l.Top);
                 double maxX = combinedLines.Max(l => l.Right);
                 double maxY = combinedLines.Max(l => l.Bottom);
-                updated.Add(new SpeechBubble(0, combinedLines, joined, new RectD(minX, minY, maxX - minX, maxY - minY), kind));
+                updated.Add(new SpeechBubble(0, combinedLines, joined, new RectD(minX, minY, maxX - minX, maxY - minY), kind, PanelIndex: current[first].PanelIndex));
             }
             else if (i != second)
             {
@@ -844,11 +882,23 @@ public partial class RegionTranslationPopupWindow : Window
     private static IReadOnlyList<SpeechBubble> RenumberBubbles(List<SpeechBubble> items)
     {
         int num = 0;
+        var panelMap = new Dictionary<int, int>();
+        int nextPanel = 0;
         var list = new List<SpeechBubble>(items.Count);
         foreach (var b in items)
         {
             int idx = b.Kind == BubbleKind.Dialogue ? ++num : 0;
-            list.Add(b with { Index = idx });
+            int pIdx = b.PanelIndex;
+            if (pIdx > 0)
+            {
+                if (!panelMap.TryGetValue(pIdx, out int mapped))
+                {
+                    mapped = ++nextPanel;
+                    panelMap[pIdx] = mapped;
+                }
+                pIdx = mapped;
+            }
+            list.Add(b with { Index = idx, PanelIndex = pIdx });
         }
         return list;
     }

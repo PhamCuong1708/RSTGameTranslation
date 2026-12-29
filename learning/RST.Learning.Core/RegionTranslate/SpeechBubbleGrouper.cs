@@ -50,7 +50,8 @@ public sealed record SpeechBubble(
     string Text,
     RectD Bounds,
     BubbleKind Kind = BubbleKind.Dialogue,
-    bool HasSuspiciousHyphenSplit = false);
+    bool HasSuspiciousHyphenSplit = false,
+    int PanelIndex = 0);
 
 /// <summary>
 /// Groups OCR line boxes inside a dragged comic region into cohesive speech bubbles:
@@ -137,7 +138,8 @@ public static class SpeechBubbleGrouper
         IReadOnlyList<OcrLineBox> rawLines,
         ReadingDirection configuredDirection,
         string? sourceLanguage,
-        Func<string, bool>? isKnownWord = null)
+        Func<string, bool>? isKnownWord = null,
+        IReadOnlyList<PanelRect>? detectedPanels = null)
     {
         if (rawLines == null || rawLines.Count == 0)
             return Array.Empty<SpeechBubble>();
@@ -154,6 +156,115 @@ public static class SpeechBubbleGrouper
         if (validLines.Count == 0)
             return Array.Empty<SpeechBubble>();
 
+        ReadingDirection effectiveDirection = ResolveDirection(configuredDirection, sourceLanguage);
+
+        // Hierarchical Panel -> Bubble mode when >= 2 reliable panels are detected
+        if (detectedPanels != null && detectedPanels.Count >= 2)
+        {
+            return GroupAndSortByPanels(validLines, detectedPanels, effectiveDirection, sourceLanguage, isKnownWord);
+        }
+
+        return GroupAndSortSingleRegion(validLines, effectiveDirection, sourceLanguage, isKnownWord, panelIndex: 0);
+    }
+
+    private static IReadOnlyList<SpeechBubble> GroupAndSortByPanels(
+        List<OcrLineBox> validLines,
+        IReadOnlyList<PanelRect> detectedPanels,
+        ReadingDirection effectiveDirection,
+        string? sourceLanguage,
+        Func<string, bool>? isKnownWord)
+    {
+        // Ensure panels are ordered in the effective reading direction
+        var orderedPanels = MangaPanelSegmenter.SortPanelsInReadingOrder(
+            detectedPanels.Select(p => p.Bounds).ToList(),
+            effectiveDirection);
+
+        double dialogueH = ComputeDialogueBaselineHeight(validLines);
+
+        // Keep top-of-selection Chapter Titles outside panel grouping so they ALWAYS appear first (unnumbered)
+        var topTitleLines = new List<OcrLineBox>();
+        var panelCandidateLines = new List<OcrLineBox>();
+        double minNormalY = validLines.Where(l => l.Height < dialogueH * 1.65).Select(l => l.Top).DefaultIfEmpty(double.MaxValue).Min();
+        var normalSized = validLines.Where(l => l.Height < dialogueH * 1.65).ToList();
+
+        foreach (var line in validLines)
+        {
+            bool isTopOversized = line.Height >= dialogueH * 1.65
+                                  && line.Bottom <= minNormalY + dialogueH * 0.35
+                                  && !line.Text.TrimEnd().EndsWith("!", StringComparison.Ordinal)
+                                  && !line.Text.TrimEnd().EndsWith("~", StringComparison.Ordinal)
+                                  && (normalSized.Count == 0 || !IsAttachedToDialogueColumn(line, normalSized, dialogueH));
+            if (isTopOversized)
+                topTitleLines.Add(line);
+            else
+                panelCandidateLines.Add(line);
+        }
+
+        var finalOrdered = new List<SpeechBubble>();
+        if (topTitleLines.Count > 0)
+        {
+            double titleH = ComputeDialogueBaselineHeight(topTitleLines);
+            foreach (var grp in PartitionByProjectionAndCluster(topTitleLines, titleH))
+            {
+                finalOrdered.Add(BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.TitleOrSfx, isKnownWord, panelIndex: 0));
+            }
+        }
+
+        // Partition lines deterministically into their containing panel BEFORE bubble grouping
+        var linesByPanel = new Dictionary<int, List<OcrLineBox>>();
+        foreach (var line in panelCandidateLines)
+        {
+            int pIdx = MangaPanelSegmenter.AssignToPanelIndex(
+                new RectD(line.X, line.Y, line.Width, line.Height),
+                orderedPanels);
+            if (!linesByPanel.TryGetValue(pIdx, out var bucket))
+            {
+                bucket = new List<OcrLineBox>();
+                linesByPanel[pIdx] = bucket;
+            }
+            bucket.Add(line);
+        }
+
+        // Only count panels that actually have text; if <= 1 non-empty panel, fall back to single-panel mode (PanelIndex = 0)
+        var nonEmptyPanelIds = orderedPanels
+            .Select(p => p.PanelIndex)
+            .Where(id => linesByPanel.ContainsKey(id) && linesByPanel[id].Count > 0)
+            .ToList();
+
+        if (nonEmptyPanelIds.Count < 2)
+        {
+            return GroupAndSortSingleRegion(validLines, effectiveDirection, sourceLanguage, isKnownWord, panelIndex: 0);
+        }
+
+        int sequentialPanelNum = 0;
+        int sequentialDialogueNum = 0;
+        foreach (int pId in nonEmptyPanelIds)
+        {
+            sequentialPanelNum++;
+            var panelBubbles = GroupAndSortSingleRegion(
+                linesByPanel[pId],
+                effectiveDirection,
+                sourceLanguage,
+                isKnownWord,
+                panelIndex: sequentialPanelNum);
+
+            foreach (var b in panelBubbles)
+            {
+                int dialogueIdx = b.Kind == BubbleKind.Dialogue ? ++sequentialDialogueNum : 0;
+                finalOrdered.Add(b with { Index = dialogueIdx, PanelIndex = sequentialPanelNum });
+            }
+        }
+
+        return finalOrdered;
+    }
+
+    private static IReadOnlyList<SpeechBubble> GroupAndSortSingleRegion(
+        List<OcrLineBox> validLines,
+        ReadingDirection effectiveDirection,
+        string? sourceLanguage,
+        Func<string, bool>? isKnownWord,
+        int panelIndex)
+    {
         double dialogueH = ComputeDialogueBaselineHeight(validLines);
 
         // Step 1A: Detect repeated identical 1-word SFX (e.g. "WIPE" + "WIPE" near each other)
@@ -195,7 +306,6 @@ public static class SpeechBubbleGrouper
             dialogueLines.AddRange(remainingLines);
         }
 
-        ReadingDirection effectiveDirection = ResolveDirection(configuredDirection, sourceLanguage);
         var unsortedBubbles = new List<SpeechBubble>();
 
         double minDialogueY = dialogueLines.Count > 0
@@ -205,7 +315,7 @@ public static class SpeechBubbleGrouper
         // Add grouped repeated SFX (e.g. "WIPE WIPE") as BubbleKind.Sfx (stays in reading order!)
         foreach (var grp in sfxGroups)
         {
-            unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.Sfx, isKnownWord));
+            unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.Sfx, isKnownWord, panelIndex));
         }
 
         // Classify each oversized isolated cluster as Chapter Title (top multi-word non-repeated) vs In-Panel SFX
@@ -215,8 +325,8 @@ public static class SpeechBubbleGrouper
             var overGroups = PartitionByProjectionAndCluster(oversizedIsolated, titleH);
             foreach (var grp in overGroups)
             {
-                var built = BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.TitleOrSfx, isKnownWord);
-                bool isTrueTopTitle = IsTrueChapterTitle(built, minDialogueY, dialogueH);
+                var built = BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.TitleOrSfx, isKnownWord, panelIndex);
+                bool isTrueTopTitle = panelIndex == 0 && IsTrueChapterTitle(built, minDialogueY, dialogueH);
                 unsortedBubbles.Add(isTrueTopTitle ? built : built with { Kind = BubbleKind.Sfx });
             }
         }
@@ -228,7 +338,7 @@ public static class SpeechBubbleGrouper
             dialogueGroups = AbsorbSingleLineOrphans(dialogueGroups, refinedDialogueH);
             foreach (var grp in dialogueGroups)
             {
-                unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.Dialogue, isKnownWord));
+                unsortedBubbles.Add(BuildBubble(0, grp, sourceLanguage, effectiveDirection, preserveLineOrder: false, BubbleKind.Dialogue, isKnownWord, panelIndex));
             }
         }
 
@@ -420,7 +530,7 @@ public static class SpeechBubbleGrouper
                 BubbleKind mergedKind = (bubbles[i].Kind == BubbleKind.TitleOrSfx && bubbles[i + 1].Kind == BubbleKind.TitleOrSfx)
                     ? BubbleKind.TitleOrSfx
                     : BubbleKind.Dialogue;
-                result.Add(BuildBubble(0, combinedLines, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, mergedKind, isKnownWord));
+                result.Add(BuildBubble(0, combinedLines, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, mergedKind, isKnownWord, bubbles[i].PanelIndex));
                 i++;
             }
             else
@@ -454,8 +564,8 @@ public static class SpeechBubbleGrouper
         {
             if (i == bubbleIndexZeroBased)
             {
-                result.Add(BuildBubble(0, firstPart, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, target.Kind, isKnownWord));
-                result.Add(BuildBubble(0, secondPart, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, target.Kind, isKnownWord));
+                result.Add(BuildBubble(0, firstPart, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, target.Kind, isKnownWord, target.PanelIndex));
+                result.Add(BuildBubble(0, secondPart, sourceLanguage, ReadingDirection.RightToLeft, preserveLineOrder: true, target.Kind, isKnownWord, target.PanelIndex));
             }
             else
             {
@@ -803,9 +913,10 @@ public static class SpeechBubbleGrouper
             if (ra != rb) parent[ra] = rb;
         }
 
-        // Tight enough to keep Left-Top and Left-Bottom separate, loose enough for intra-bubble spacing
+        // Tight enough to keep Left-Top/Left-Bottom and side-by-side speech bubbles (e.g. "OKAY..." vs "HEY...") separate,
+        // while keeping normal intra-bubble spacing and close double-lobe sub-columns together.
         double maxVGap = Math.Max(9.0, refH * 0.88);
-        double maxSameBubbleHGap = Math.Max(12.0, refH * 1.05);
+        double maxSameBubbleHGap = Math.Max(10.0, refH * 0.72);
 
         for (int i = 0; i < n; i++)
         {
@@ -917,7 +1028,8 @@ public static class SpeechBubbleGrouper
         ReadingDirection direction,
         bool preserveLineOrder = false,
         BubbleKind kind = BubbleKind.Dialogue,
-        Func<string, bool>? isKnownWord = null)
+        Func<string, bool>? isKnownWord = null,
+        int panelIndex = 0)
     {
         bool suspicious = false;
         List<OcrLineBox> orderedLines;
@@ -956,7 +1068,7 @@ public static class SpeechBubbleGrouper
         double maxX = orderedLines.Max(l => l.Right);
         double maxY = orderedLines.Max(l => l.Bottom);
 
-        return new SpeechBubble(index, orderedLines, joined, new RectD(minX, minY, maxX - minX, maxY - minY), kind, suspicious);
+        return new SpeechBubble(index, orderedLines, joined, new RectD(minX, minY, maxX - minX, maxY - minY), kind, suspicious, panelIndex);
     }
 
     /// <summary>

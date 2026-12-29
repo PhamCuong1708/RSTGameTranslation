@@ -332,6 +332,7 @@ public sealed class LearningBridge : IDisposable
         }
 
         ReadingDirection configuredDir = SpeechBubbleGrouper.ParseDirection(ConfigManager.Instance.GetComicReadingDirection());
+        ReadingDirection effectiveDir = SpeechBubbleGrouper.ResolveDirection(configuredDir, sourceLang);
         Func<string, bool>? isKnownWord = null;
         string normLang = TokenizerRegistry.NormalizeLanguageCode(sourceLang, string.Empty);
         if (normLang == "en")
@@ -348,7 +349,9 @@ public sealed class LearningBridge : IDisposable
             }
         }
 
-        IReadOnlyList<SpeechBubble> bubbles = SpeechBubbleGrouper.GroupAndSort(lineBoxes, configuredDir, sourceLang, isKnownWord);
+        // Segment manga panels on the captured region bitmap before hierarchical bubble ordering
+        IReadOnlyList<PanelRect>? detectedPanels = DetectPanelsFromBitmap(bmp, effectiveDir);
+        IReadOnlyList<SpeechBubble> bubbles = SpeechBubbleGrouper.GroupAndSort(lineBoxes, configuredDir, sourceLang, isKnownWord, detectedPanels);
 
         if (bubbles.Count == 0)
         {
@@ -438,6 +441,56 @@ public sealed class LearningBridge : IDisposable
         }
 
         return result;
+    }
+
+    private static IReadOnlyList<PanelRect>? DetectPanelsFromBitmap(Bitmap bmp, ReadingDirection direction)
+    {
+        try
+        {
+            if (bmp.Width < 120 || bmp.Height < 120)
+                return null;
+
+            const int maxDim = 600;
+            int longest = Math.Max(bmp.Width, bmp.Height);
+            double scaleToOrig = longest > maxDim ? (double)longest / maxDim : 1.0;
+            int gw = Math.Max(1, (int)Math.Round(bmp.Width / scaleToOrig));
+            int gh = Math.Max(1, (int)Math.Round(bmp.Height / scaleToOrig));
+
+            using Bitmap scaled = scaleToOrig > 1.0
+                ? new Bitmap(bmp, new System.Drawing.Size(gw, gh))
+                : bmp.Clone(new Rectangle(0, 0, bmp.Width, bmp.Height), PixelFormat.Format32bppArgb);
+
+            byte[] gray = new byte[gw * gh];
+            var bd = scaled.LockBits(new Rectangle(0, 0, gw, gh), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                int stride = bd.Stride;
+                byte[] rowBuf = new byte[Math.Abs(stride)];
+                for (int y = 0; y < gh; y++)
+                {
+                    System.Runtime.InteropServices.Marshal.Copy(bd.Scan0 + y * stride, rowBuf, 0, rowBuf.Length);
+                    int dstRow = y * gw;
+                    for (int x = 0; x < gw; x++)
+                    {
+                        int src = x * 4; // BGRA
+                        byte b = rowBuf[src];
+                        byte g = rowBuf[src + 1];
+                        byte r = rowBuf[src + 2];
+                        gray[dstRow + x] = (byte)((r * 77 + g * 150 + b * 29) >> 8);
+                    }
+                }
+            }
+            finally
+            {
+                scaled.UnlockBits(bd);
+            }
+
+            return MangaPanelSegmenter.DetectAndSortPanels(gray, gw, gh, direction, scaleToOrig);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static void ExtractOneOcrBoxes(List<OneOCRManager.Line> lines, List<OcrLineBox> dest)

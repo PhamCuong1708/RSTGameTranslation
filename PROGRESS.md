@@ -1,36 +1,32 @@
 # Tiến độ Dự án — RSTGameTranslation (Learning Layer)
 
 ## Giai đoạn hiện tại
-**Giai đoạn 4.15 (Sửa triệt để tải & nạp cả 4 gói Từ điển Offline — đã kiểm chứng tải nạp thật 4/4 gói thành công) — ĐÃ HOÀN TẤT**.
+**Giai đoạn 4.16 (Nhận diện khung truyện `MangaPanelSegmenter` + Thứ tự đọc phân cấp Panel → Bong bóng + Dải phân cách `Khung 1`/`Khung 2`) — ĐÃ HOÀN TẤT**.
 
 ## Việc đã xong
-- **Giai đoạn 0–4.14**: Audit, Core Foundation (DPAPI, SQLite v4, `ApiBudgetGuard`, `SafeOperationalLogger`, `LearningBridge`, `EngineStatusBadge`), Hồ sơ Xưng hô (truyền bundle + 4 cặp thoại gần nhất + ghi lịch sử phiên + nhắc mở hồ sơ trên popup), Tách từ EN/JA, `LearningOverlayWindow`, `Fsrs5Scheduler`, `VocabManagerWindow`, `FlashcardReviewWindow`, đóng gói OneOCR tự động, chế độ Chọn vùng dịch, đơn giản hoá 1 luồng chạy nền khay hệ thống, dịch nhiều bong bóng trong 1 request, SFX trong khung đứng đúng thứ tự đọc + gom SFX lặp `WIPE WIPE`, lưu từ 1 chạm + Hoàn tác + khung tra ngay dưới thẻ, sửa hồi quy khung `PRESIDENT` + `sO`/`YOu` + `NOI` → `NO I`.
-- **Trigger chọn vùng bằng chuột & tuỳ chỉnh phím/chuột (commits `0e5ded1`, `a308106`)**:
-  - `0e5ded1`: kích hoạt chọn vùng dịch bằng **nút giữa của chuột (Middle Click)** qua `MouseManager` (`WH_MOUSE_LL`), chặn auto-scroll trên trình duyệt.
-  - `a308106`: khung **Kích hoạt Chọn vùng dịch (Chuột hoặc Tổ hợp phím)** trong **Settings → Phím tắt**, ghi bất kỳ tổ hợp phím hoặc nút chuột nào (`Chuột giữa` / `Mouse4` / `Mouse5` + `Ctrl`/`Alt`/`Shift`), đồng bộ nhãn tức thì.
-- **Sửa triệt để 3 lỗi tải/nạp Từ điển Offline (`DictionaryImporter.cs`, `DictionaryCatalog.cs`, `DictionaryManagerWindow.xaml(.cs)`)**:
-  1. **JMdict & KANJIDIC2**: chuyển `XmlReaderSettings` sang `DtdProcessing = DtdProcessing.Parse` kết hợp `XmlResolver = null` (chặn tuyệt đối tải DTD ngoài qua mạng / XXE) và `MaxCharactersFromEntities = 100_000_000` (JMdict mở rộng ~25 triệu ký tự entity trên 150k+ mục); bổ sung tự nhận diện GZip theo magic bytes (`0x1F 0x8B`). Sửa dứt điểm lỗi `Reference to undeclared entity 'unc'` (JMdict) và `':' is an unexpected token` (KANJIDIC2).
-  2. **Từ điển Anh – Việt**: FreeDict `freedict-database.json` chính thức hiện không còn phát hành gói `eng-vie` (gây 404). Chuyển sang nguồn mở còn sống **FVDP `anhviet109K.txt`** (Free Vietnamese Dictionary Project / Hồ Ngọc Đức, giấy phép `GPL-2.0 / GFDL`, ~14.8 MB, đã kiểm tra HTTP 200) kèm bộ nạp `ImportEnViFvdpText(...)` (vẫn giữ hỗ trợ nhập file cục bộ TEI XML / TSV).
-  3. **Nạp độc lập từng gói & không nạp trùng**: gói lỗi không chặn gói khác; trạng thái từng gói hiển thị rõ `Đã cài (N mục)` hoặc `Lỗi: <nguyên nhân ngắn tiếng Việt>`; bấm lại gói đã cài sẽ bỏ qua để không nạp trùng, không ghi đè WordNet đã nạp và không đụng dữ liệu từ vựng/flashcard của người dùng.
-- **Kiểm chứng tải & nạp thật cả 4 gói từ điển (môi trường dev, ngày 27/12/2026)**:
-  - **JMdict (Nhật – Anh)**: **151.778 mục** (11.8 giây)
-  - **KANJIDIC2 (Hán tự / Kanji)**: **6.554 mục** (2.2 giây)
-  - **Open English WordNet (Anh – Anh)**: **203.371 mục** (10.3 giây)
-  - **Từ điển Anh – Việt (FVDP 109K)**: **108.571 mục** (7.8 giây)
-  - **Tổng cộng**: **470.274 mục** từ điển offline, tra cứu ngay lập tức không cần khởi động lại app.
-- **Kiểm thử bắt buộc (`RST.Learning.Core.Tests`) — 75/75 Passed** (bổ sung `DictionaryImportFixTests.cs` kiểm tra DTD entity `&unc;` của JMdict, DTD comment `[N]` của KANJIDIC2, và nạp FVDP Anh–Việt giữ nguyên WordNet).
+- **Giai đoạn 0–4.15**: Audit, Core Foundation (DPAPI, SQLite v4, `ApiBudgetGuard`, `SafeOperationalLogger`, `LearningBridge`, `EngineStatusBadge`), Hồ sơ Xưng hô, Tách từ EN/JA, Từ điển Offline SQLite (đã kiểm chứng tải nạp thật 4/4 gói: JMdict 151.778 mục, KANJIDIC2 6.554 mục, WordNet 203.371 mục, FVDP Anh–Việt 108.571 mục), `LearningOverlayWindow`, `Fsrs5Scheduler`, `VocabManagerWindow`, `FlashcardReviewWindow`, đóng gói OneOCR tự động, chế độ Chọn vùng dịch, trigger chuột giữa & bộ chọn trigger tuỳ chỉnh (`0e5ded1`, `a308106`), SFX `WIPE WIPE`, lưu từ 1 chạm + Hoàn tác + khung tra ngay dưới thẻ, sửa hồi quy `DISCOUNT NIPPLES` và `PRESIDENT`.
+- **Nhận diện khung truyện & Thứ tự đọc phân cấp Panel → Bong bóng (`MangaPanelSegmenter.cs`, `SpeechBubbleGrouper.cs`, `LearningBridge.cs`, `RegionTranslationPopupWindow.xaml.cs`)**:
+  1. **Cách nhận diện khung truyện (`MangaPanelSegmenter`)**: thuật toán thuần C# không thêm dependency ngoài, chạy trực tiếp trên ảnh grayscale của vùng chọn (thu nhỏ tối đa 600px, < 5ms). Ước lượng màu nền trang (khe trắng hoặc khe tối), cắt đệ quy XY-Cut theo khe ngăn cách panel (`>= 91%` pixel nền, ưu tiên khe có viền đen kề bên, vẫn chịu được bóng thoại/nét vẽ hơi tràn mép và panel hở viền), lọc bỏ vùng quá nhỏ/không có mực. Nếu nhận diện `< 2` panel đáng tin cậy (ảnh game, một khung duy nhất, một bong bóng) thì tự động rơi về cách sắp xếp hiện tại (`PanelIndex = 0`).
+  2. **Quy tắc thứ tự đọc phân cấp**:
+     - Tiêu đề chương (`BubbleKind.TitleOrSfx`) đứng đầu tiên, không đánh số (`Index = 0`, `PanelIndex = 0`).
+     - Các dòng OCR còn lại được gán ổn định vào panel chứa tâm (hoặc diện tích giao lớn nhất / khoảng cách gần nhất khi sát mép) **trước khi** gom bong bóng, tránh gộp nhầm chữ xuyên khung.
+     - Các panel được sắp theo tầng hàng ngang (row tier) từ trên xuống dưới; trong cùng tầng hàng, gom panel cùng cột dọc và đọc theo hướng đọc đã chọn (**Phải → Trái** cho manga, **Trái → Phải** cho webtoon). Nhờ đó khung lớn bên phải (gồm cả `"Y-YOU'RE RIGHT...!"` ở đáy khung phải) luôn được đọc hết trước khi sang khung hẹp bên trái (`"CHARACTER IS DRAWN OUT..."` → `"IT WAS ALL HER EDITOR'S FAULT."`).
+     - Trong từng panel mới sắp bong bóng / hộp dẫn / SFX theo Phải → Trái, trên → dưới; đánh số thoại `[1], [2], ...` liên tục qua các panel và gửi cho Groq đúng thứ tự này trong 1 request duy nhất.
+  3. **Tách hai bong bóng kề ngang trong cùng panel**: thu hẹp `maxSameBubbleHGap` xuống `0.72× H` trong `ClusterLeafCohesive` để hai bong bóng riêng cạnh nhau (`"OKAY, SO THEN..."` và `"HEY, ISN'T THIS CHARACTER..."`) tách thành hai mục riêng đúng thứ tự phải → trái, không làm vỡ bong bóng 2 cột `DISCOUNT NIPPLES` hay `PRESIDENT`.
+  4. **Popup hiện ranh giới khung nhẹ nhàng**: tự hiện dải phân cách mỏng **`Khung 1`**, **`Khung 2`**, ... chỉ khi nhận diện được từ 2 panel có chữ trở lên (1 panel thì không hiện); giữ nguyên Gộp/Tách tay và Hoàn tác.
+- **Kiểm thử bắt buộc (`RST.Learning.Core.Tests`) — 78/78 Passed** (thêm `PanelSegmentationOrderingTests.cs` kiểm tra đúng ca thực tế khung lớn phải + khung hẹp trái, hai panel cùng hàng + panel hàng dưới, và fallback khi 1 panel / ảnh game không có gutter; toàn bộ ca `DISCOUNT NIPPLES`, `PRESIDENT`, `WIPE WIPE` đều pass).
 
 ## Việc đang làm
 - Hoàn tất build Release vào `app\`, commit và push lên `origin/feature/learning-layer`.
 
 ## Việc tiếp theo
-- Mở `app\rst.exe`, mở Quản lý Từ điển Offline và bấm **"Tải & nạp 3 gói chưa cài"** (sẽ tự giữ nguyên WordNet 203.371 mục đã cài và nạp nốt JMdict, KANJIDIC2, Anh–Việt 109K).
+- Mở `app\rst.exe` và kiểm chứng trực tiếp trên trang truyện nhiều khung bằng nút giữa chuột.
 
 ## Vấn đề đang vướng
-- Không có ở phần mã nguồn và kiểm thử (75/75 passed, 4/4 gói từ điển kiểm chứng tải nạp thật thành công).
+- Không có ở phần mã nguồn và kiểm thử (78/78 passed).
 
 ## Lệnh build/test gần nhất và kết quả
-- **Lệnh 1 (Core + Dictionary Fix Tests)**: `dotnet test learning\RST.Learning.Core.Tests\RST.Learning.Core.Tests.csproj -c Release --no-restore`
-  - **Kết quả**: **PASSED** — `Total: 75, Passed: 75, Failed: 0, Skipped: 0`.
+- **Lệnh 1 (Core + Multi-Panel Regression Tests)**: `dotnet test learning\RST.Learning.Core.Tests\RST.Learning.Core.Tests.csproj -c Release --no-restore`
+  - **Kết quả**: **PASSED** — `Total: 78, Passed: 78, Failed: 0, Skipped: 0`.
 - **Lệnh 2 (Release Build trực tiếp vào `app\`)**: `dotnet build RST.csproj -c Release --no-restore`
   - **Kết quả**: **SUCCEEDED** — `0 Error(s)`, `EXE=True`, `ONEOCR_DLL=True`, `ONEOCR_MODEL=True`, `ORT=True`.
